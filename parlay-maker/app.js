@@ -15,7 +15,8 @@
     slip: store.get('slip', []), bankroll: store.get('bankroll', 500), kfrac: store.get('kfrac', 0.25),
     key: store.get('key', ''), budget: store.get('budget2', 8), allBooks: store.get('allBooks', false), region: store.get('region', store.get('allBooks', false) ? 'all' : 'ca'),
     unit: store.get('unit', 0), day: 'ALL', time: 'ALL', team: 'ALL', glType: store.get('glType', 'ALL'),
-    myBook: store.get('myBook', 'bet365'), section: store.get('section', 'props'), allPlayers: store.get('allPlayers', false), ladStart: store.get('ladStart', 10), newsSec: store.get('newsSec', 'plays'), injOnly: false, bestOnly: store.get('bestOnly', false), prices: store.get('prices', {}), type: 'ALL', shown: 120,
+    myBook: store.get('myBook', 'bet365'), section: store.get('section', 'props'), allPlayers: store.get('allPlayers', false), ladStart: store.get('ladStart', 10), noUnders: store.get('noUnders', false), propsOnly: store.get('propsOnly', false),
+    bb: store.get('bb', { game: '', boost: 50, minAm: 100, legs: 3, maxLeg: -500 }), bbPrice: {}, newsSec: store.get('newsSec', 'plays'), injOnly: false, bestOnly: store.get('bestOnly', false), prices: store.get('prices', {}), type: 'ALL', shown: 120,
   };
   // "My sportsbook": any book you type prices in from (bet365 and the Canadian books The Odds API doesn't carry),
   // or 'best' = the best pulled price in your region (US / Canada / all)
@@ -42,6 +43,8 @@
     if (!card) return;
     for (const x of [...card.lines, ...card.props]) byId[x.id] = x;
     for (const x of card.board || []) if (!byId[x.id]) byId[x.id] = x;
+    for (const k in kalIdx) delete kalIdx[k];
+    for (const x of card.board || []) if (x.kalshi && x.type === 'prop') kalIdx[`${E.normName(x.player || '')}|${x.market}|${x.point}`] = x.fairP;
     // locked picks (Pick / Parlay of the Day, ladder bet) stay findable even if their line moved off the board
     for (const x of [card.potdSnap, ...(card.potdParlay?.snaps || []), ...(card.ladder?.snaps || [])]) if (x && !byId[x.id]) byId[x.id] = x;
     for (const x of [...(card.earlierToday?.picks || []), ...(card.earlierToday?.parlays || []).flatMap(p => p.legs)]) if (x && !byId[x.id]) byId[x.id] = x;
@@ -156,14 +159,14 @@
       ${hit ? `<div class="spark">${sparkSVG(hit, x.point)}<div><span class="hitrate">${hit.hits}/${hit.n}</span> ${x.side.toLowerCase()} last ${hit.n}<br>avg ${hit.avg.toFixed(1)} · line ${x.point}</div></div>` : ''}
       ${B365() ? `<div class="b365"><span>🎯 ${esc(MYB())} target <b>${targetAm(x)}</b> or better</span>${priceInput(x)}</div>` : ''}
       ${items.length ? `<ul class="why-mini">${items.map(i => `<li class="${i.tone}">${i.text}</li>`).join('')}</ul>` : ''}
-      <div class="c-foot"><span class="edge ${x.ev < 0 ? 'neg' : ''}">${signPct(x.ev)} EV</span>${unitsChip(unitsFor(x))}
+      <div class="c-foot"><span class="edge ${x.ev < 0 ? 'neg' : ''}">${signPct(x.ev)} EV</span>${unitsChip(unitsFor(x))}${srcChip(x)}
         <span class="muted" style="font-size:12px">fair ${toAm(1 / x.fairP)}</span>${isSus(x) ? '<span class="sus">⚠ sus line</span>' : ''}
         <button class="add ${inSlip ? 'in' : ''}" data-add="${esc(x.id)}">${inSlip ? '✓ In slip' : '+ Slip'}</button></div>
     </article>`;
   }
 
   // ---------- views ----------
-  const TABS = [['top', '🔥 Top Picks'], ['live', '🔴 Live'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['record', '📈 Record'], ['how', '📘 How it works']];
+  const TABS = [['top', '🔥 Top Picks'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['record', '📈 Record'], ['how', '📘 How it works']];
   function renderTabs() {
     $('tabs').innerHTML = TABS.map(([k, l]) => [k, k === 'sheet' && B365() ? `📋 ${MYB()} Sheet` : l]).map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
     requestAnimationFrame(() => { $('tabs').querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabArrows(); });
@@ -183,6 +186,63 @@
     // a normal mouse wheel scrolls the tab bar sideways while the pointer is over it
     t.addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && t.scrollWidth > t.clientWidth) { t.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
   })();
+  // ---------- ✅ Sources agree: how many independent sources back this bet ----------
+  // 📈 books (a book pays more than fair) · 🎰 Kalshi traders · 🧮 ESPN's model · 🔥 recent form · 🧠 matchup · 📣 experts
+  const EXP = () => window.EDGE_EXPERTS?.picks || [];
+  const MK = [[/anytime_td/, /\btd|touchdown/], [/goal_scorer|player_goals/, /goal|score/], [/points_rebounds_assists/, /pra|points \+ rebounds \+ assists|pts\+reb\+ast/], [/points_rebounds/, /points \+ rebounds|pts\+reb/],
+    [/player_points/, /point|pts/], [/rebounds/, /rebound|reb/], [/assists/, /assist|ast/], [/threes/, /three|3pm|3-point/], [/reception_yds/, /receiving|rec yds|rec yards/], [/receptions/, /reception|catches/],
+    [/rush_reception/, /rush.*rec|scrimmage/], [/rush_yds/, /rushing|rush yds/], [/pass_yds/, /passing yards|pass yds/], [/pass_tds/, /passing td|pass td/], [/shots_on_goal|shots_on_target/, /shots on|sog/], [/blocks/, /block/], [/steals/, /steal/]];
+  function expertsFor(x) {
+    if (!x) return [];
+    const ps = EXP(); if (!ps.length) return [];
+    const nm = E.normName(x.player || ''), under = isUnder(x);
+    return ps.filter(p => {
+      const t = String(p.pick || '').toLowerCase();
+      if (x.type === 'prop') {
+        if (!nm || !p.player || E.normName(p.player) !== nm) return false;
+        const mk = MK.find(([a]) => a.test(x.market)); if (!mk || !mk[1].test(t + ' ' + (p.market || ''))) return false;
+        const pu = /under|no td|not to/.test(t) || /under/i.test(p.side || '');
+        if (pu !== under) return false;
+        return p.line == null || x.point == null || Math.abs(+p.line - x.point) <= 1.5;
+      }
+      const team = String(p.team || '').toLowerCase(), last = team.split(' ').pop();
+      if (x.market === 'totals') return /total|over|under/.test(t + ' ' + (p.market || '')) && (/under/.test(t) === under) && E.norm(p.game || '').split(' ').some(w => w.length > 3 && E.norm(x.game).includes(w)) && (p.line == null || Math.abs(+p.line - x.point) <= 1.5);
+      if (!last || !E.norm(x.team || '').includes(E.norm(last))) return false;
+      if (x.market === 'h2h') return /\bml\b|moneyline|to win|win\b/.test(t + ' ' + (p.market || '')) && !/[+-]\d/.test(String(p.line ?? '').replace(/^0$/, ''));
+      if (x.market === 'spreads') return /spread|[+-]\d/.test(t + ' ' + (p.market || '') + ' ' + (p.line ?? ''));
+      return false;
+    });
+  }
+  const kalIdx = {};
+  function sources(x) {
+    if (!x) return { agree: 0, against: 0, list: [] };
+    if (x._src && x._srcAt === x.dec) return x._src;
+    const list = [], add = (k, label, ok) => list.push({ k, label, ok });
+    if (x.dec && !x.kalshi) add('📈', 'Books', x.ev >= 0.01 ? true : x.ev <= -0.03 ? false : null);
+    if (x.type === 'prop' && !x.kalshi) {
+      const kp = kalIdx[`${E.normName(x.player || '')}|${x.market}|${x.point}`];
+      if (kp != null) { const p = isUnder(x) ? 1 - kp : kp, imp = x.dec ? 1 / x.dec : x.fairP; add('🎰', 'Kalshi traders', p >= imp + 0.02 ? true : p <= imp - 0.04 ? false : null); }
+    }
+    if (x.kalshi) add('🎰', 'Kalshi traders', null);
+    if (x.type === 'line' && (x.market === 'h2h' || x.market === 'spreads')) {
+      const g = card.games?.[x.eventId], m = g?.model?.[x.team];
+      if (m != null && x.market === 'h2h') add('🧮', "ESPN's model", m >= x.fairP + 0.03 ? true : m <= x.fairP - 0.04 ? false : null);
+    }
+    const h = x.vibe?.hit;
+    if (h?.n >= 4) { const r = h.hits / h.n; add('🔥', `Recent form (${h.hits}/${h.n})`, r >= 0.6 ? true : r <= 0.4 ? false : null); }
+    const v = typeof x.vibe === 'number' ? x.vibe : x.vibe?.score;
+    if (v) add('🧠', 'Matchup', v >= 1 ? true : v <= -1 ? false : null);
+    const ex = expertsFor(x);
+    if (ex.length) add('📣', 'Experts: ' + [...new Set(ex.map(p => p.source))].join(', '), true);
+    const out = { agree: list.filter(i => i.ok === true).length, against: list.filter(i => i.ok === false).length, list, experts: ex };
+    x._src = out; x._srcAt = x.dec;
+    return out;
+  }
+  function srcChip(x) {
+    const s = sources(x); if (!s.list.length) return '';
+    const tip = s.list.map(i => `${i.ok === true ? '✅' : i.ok === false ? '❌' : '➖'} ${i.label}`).join('\n');
+    return `<span class="srcs ${s.agree >= 3 && !s.against ? 'hot' : s.against > s.agree ? 'cold' : ''}" title="${esc(tip)}">${s.list.filter(i => i.ok === true).map(i => i.k).join('')} ${s.agree}/${s.list.length} agree</span>`;
+  }
   function leagues(items) { return ['ALL', ...new Set(items.map(x => x.lg))]; }
   const dayKey = iso => iso ? new Date(iso).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '';
   const timeKey = iso => iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
@@ -191,8 +251,10 @@
   function baseFiltered(items) {
     const q = E.norm(S.q);
     return items.filter(x => (S.lg === 'ALL' || x.lg === S.lg) && (S.market === 'ALL' || x.statLabel === S.market)
-      && (S.type === 'ALL' || x.type === S.type) && (!q || E.norm(x.pick + ' ' + x.game).includes(q)));
+      && (S.type === 'ALL' || x.type === S.type) && (!q || E.norm(x.pick + ' ' + x.game).includes(q))
+      && (!S.noUnders || !isUnder(x)) && (!S.propsOnly || x.type === 'prop'));
   }
+  const isUnder = x => x.side === 'Under' || /(^|\s)under\s/i.test(x.pick || '') || /\bno td\b|btts: no|not to score/i.test(x.pick || '');
   function filtered(items) {
     return baseFiltered(items).filter(x => (S.day === 'ALL' || dayKey(x.start) === S.day)
       && (S.time === 'ALL' || timeKey(x.start) === S.time)
@@ -202,7 +264,7 @@
   const lgRank = x => { const i = LG_ORDER.indexOf(x.lg); return i < 0 ? 99 : i; };
   function sortItems(items) {
     if (S.sort === 'sport') return [...items].sort((a, b) => lgRank(a) - lgRank(b) || (b.ev ?? -9) - (a.ev ?? -9));
-    const k = { ev: x => x.ev ?? -9, vibe: x => (x.vibe?.score || 0) + x.ev, hit: x => x.vibe?.hit?.l10 ?? -1, time: x => -new Date(x.start) }[S.sort] || (x => x.ev);
+    const k = { srcs: x => sources(x).agree * 10 - sources(x).against * 10 + (x.ev ?? 0), ev: x => x.ev ?? -9, vibe: x => (x.vibe?.score || 0) + x.ev, hit: x => x.vibe?.hit?.l10 ?? -1, time: x => -new Date(x.start) }[S.sort] || (x => x.ev);
     return [...items].sort((a, b) => k(b) - k(a));
   }
   function whenTeamMenus(items) {
@@ -227,10 +289,11 @@
     const lg = leagues(items);
     const markets = opts.markets ? ['ALL', ...new Set(items.filter(x => S.lg === 'ALL' || x.lg === S.lg).map(x => x.statLabel))] : null;
     $('filters').innerHTML = lg.map(l => `<button class="chip ${S.lg === l ? 'on' : ''}" data-lg="${esc(l)}">${l === 'ALL' ? 'All' : esc(l)}</button>`).join('')
+      + `<span style="width:8px"></span><button class="chip tog ${S.noUnders ? 'on' : ''}" data-flt="noUnders" title="Hide every under">⬆️ No unders</button><button class="chip tog ${S.propsOnly ? 'on' : ''}" data-flt="propsOnly" title="Player props only">🎯 Props only</button>`
       + (markets && markets.length > 2 ? '<span style="width:8px"></span>' + markets.map(m => `<button class="chip ${S.market === m ? 'on' : ''}" data-mk="${esc(m)}">${m === 'ALL' ? 'All stats' : esc(m)}</button>`).join('') : '')
       + `<span class="spacer"></span>${whenTeamMenus(items)}<input id="q" placeholder="Search team or player" value="${esc(S.q)}" size="18">
          ${opts.sheet ? '<select id="type"><option value="ALL">Lines + props</option><option value="line">Game lines</option><option value="prop">Player props</option></select>' : ''}
-         <select id="sort"><option value="ev">Sort: Edge</option><option value="vibe">Sort: Vibe</option>${opts.markets ? '<option value="hit">Sort: Hit rate</option>' : ''}<option value="time">Sort: Start time</option><option value="sport">Sort: Sport</option></select>`;
+         <select id="sort"><option value="ev">Sort: Edge</option><option value="vibe">Sort: Vibe</option>${opts.markets ? '<option value="hit">Sort: Hit rate</option>' : ''}<option value="srcs">Sort: Sources agree</option><option value="time">Sort: Start time</option><option value="sport">Sort: Sport</option></select>`;
     $('sort').value = S.sort;
     if ($('type')) $('type').value = S.type;
   }
@@ -240,11 +303,23 @@
     const best = sortItems(filtered(all).filter(x => (x.vibe?.score || 0) >= 0)).sort((a, b) =>
       (b.ev + (b.vibe?.score || 0) * 0.012) - (a.ev + (a.vibe?.score || 0) * 0.012)).slice(0, 12);
     const fades = filtered(all).filter(x => x.vibe?.score <= -2).sort((a, b) => b.ev - a.ev).slice(0, 3);
-    return `${liveBanner()}${heroHTML()}${recordStrip()}
+    return `${liveBanner()}${morningBrief()}${heroHTML()}${recordStrip()}
       <div class="sec"><h2>Best bets on the board</h2><span>edge + matchup backing, sus lines removed</span></div>
       ${best.length ? `<div class="grid">${best.map((x, i) => pickCard_(x, i < 3)).join('')}</div>` : empty('No +EV picks match these filters.')}
       ${card.parlays?.length ? `<div class="sec"><h2>Today's parlays</h2><span>auto-built, one leg per game</span></div><div class="pgrid">${card.parlays.map((p, i) => parlayCard(p, i === 1)).join('')}</div>` : ''}
       ${fades.length ? `<div class="sec"><h2>🚩 Price says yes, matchup says no</h2><span>+EV on paper, but the data fades them — tap to see why</span></div><div class="grid">${fades.map(x => pickCard_(x)).join('')}</div>` : ''}`;
+  }
+  // ---------- ☀️ Morning brief: who's out, what the experts like, the headlines that move lines ----------
+  function morningBrief() {
+    const now = Date.now(), ip = (card.injuryPlays || window.EDGE_CARD?.injuryPlays || []).filter(x => new Date(x.start) > now);
+    const outs = ip.slice(0, 5).map(x => { const best = x.plays.find(p => p.verdict === 'good'); return `🚑 <b>${esc(x.out.n)}</b> (${esc(x.team)}) ${esc(String(x.out.st || '').toLowerCase())}${best ? ` → ✅ ${esc(best.pick)}` : ''}`; });
+    const news = Object.values(card.news || window.EDGE_CARD?.news || {}).flat().filter(a => a.inj).sort((a, b) => (b.at || '').localeCompare(a.at || '')).slice(0, 3).map(a => `📰 <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.h)}</a>`);
+    const ex = EXP(), srcs = [...new Set(ex.map(p => p.source))];
+    const exLine = ex.length ? [`📣 <b>${ex.length} expert picks</b> today from ${esc(srcs.slice(0, 5).join(', '))}${srcs.length > 5 ? '…' : ''}: bets they back show 📣 in the "sources agree" chip`] : [];
+    const rows = [...exLine, ...outs, ...news];
+    if (!rows.length) return '';
+    return `<details class="brief" open><summary>☀️ <b>Morning brief</b> <span class="muted">${esc(new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))}</span></summary><ul>${rows.map(r => `<li>${r}</li>`).join('')}</ul>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-tab="news">📰 All news & lineups →</button><button class="btn small" data-tab="boost">🚀 Boost Builder →</button></div></details>`;
   }
   // ---------- pick / parlay of the day + track record ----------
   function heroHTML() {
@@ -357,6 +432,89 @@
       return `<div class="rung"><div class="amt">$${amt}</div><div class="track" style="height:8px"><i style="width:${chance * 100}%;background:var(--edge)"></i></div>
         <div class="muted" style="font-size:12px">${pct(chance, chance < 0.1 ? 1 : 0)} to get here · ${n} win${n > 1 ? 's' : ''} in a row</div></div>`;
     }).join('')}</div>`;
+  }
+  // ---------- 🚀 Boost Builder: the best same-game parlay for a profit boost, under your book's rules ----------
+  // Legs come from one game. Price per leg = the sportsbook price we pulled, or (no book price) the fair price minus a
+  // typical 5% margin. Books trim same-game parlays, so the estimate takes ~7-10% off the multiplied price. Type the real
+  // SGP price from your app for the exact boosted edge.
+  function bbGames() {
+    const by = {};
+    for (const x of [...(card.board || []), ...card.lines, ...card.props]) {
+      if (!x.game || !x.start || new Date(x.start) <= Date.now() || !x.fairP) continue;
+      if (S.lg !== 'ALL' && x.lg !== S.lg) continue;
+      const k = x.game + '|' + x.start.slice(0, 10), g = by[k] ||= { k, game: x.game, lg: x.lg, emoji: x.emoji, start: x.start, items: new Map() };
+      if (!g.items.has(x.id)) g.items.set(x.id, byId[x.id] || x);
+    }
+    // a slip needs 3+ legs that don't clash: count distinct groups (each player+stat, side line, total, each team total)
+    const grp = x => x.type === 'prop' ? x.player + '|' + x.market : x.market === 'totals' ? 'tot' : x.market === 'team_totals' ? 'tt|' + x.team : 'side';
+    return Object.values(by).map(g => { const items = [...g.items.values()], pool = bbPool(items); return { ...g, items, legs: new Set(pool.map(grp)).size, props: pool.filter(x => x.type === 'prop').length }; })
+      .filter(g => g.legs >= (+S.bb.legs || 3)).sort((a, b) => a.start.localeCompare(b.start));
+  }
+  function bbPool(items) {
+    const maxP = 1 / (1 + 100 / Math.abs(S.bb.maxLeg || 500)); // a -500 leg = 83%
+    return items.filter(x => x.fairP >= 0.2 && x.fairP <= maxP && !isSus(x) && (!S.noUnders || !isUnder(x)) && (!S.propsOnly || x.type === 'prop')
+      && !(x.type === 'line' && x.alt && x.market !== 'team_totals'));
+  }
+  const legDec = x => x.dec || 0.95 / x.fairP;
+  function bbCombos(items) {
+    const pool = bbPool(items).map(x => ({ x, s: sources(x) })).sort((a, b) => (b.s.agree - b.s.against) - (a.s.agree - a.s.against) || b.x.fairP - a.x.fairP).slice(0, 22).map(o => o.x);
+    const N = +S.bb.legs || 3, minDec = 1 + (S.bb.minAm >= 100 ? S.bb.minAm / 100 : 100 / Math.abs(S.bb.minAm || 100)), boost = (+S.bb.boost || 0) / 100, out = [];
+    const clash = (a, b) => (a.player && a.player === b.player && a.market === b.market)
+      || (a.type === 'line' && b.type === 'line' && a.market === b.market)
+      || (a.type === 'line' && b.type === 'line' && ['h2h', 'spreads'].includes(a.market) && ['h2h', 'spreads'].includes(b.market));
+    (function rec(i, cur) {
+      if (out.length > 20000) return;
+      if (cur.length === N) {
+        let D = cur.reduce((m, l) => m * legDec(l), 1) * (N >= 4 ? 0.90 : 0.93), P = cur.reduce((m, l) => m * l.fairP, 1);
+        for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) {
+          const A = cur[a], B = cur[b];
+          if (A.player && A.player === B.player) { P *= 1.10; D *= 0.92; } // same player stacking: correlated, books trim it
+          else if (A.team && A.team === B.team && !isUnder(A) && !isUnder(B)) P *= 1.03;
+        }
+        P = Math.min(P, Math.min(...cur.map(l => l.fairP)));
+        if (D < minDec) return;
+        const B = 1 + (D - 1) * (1 + boost), agree = cur.reduce((m, l) => m + sources(l).agree, 0), against = cur.reduce((m, l) => m + sources(l).against, 0);
+        out.push({ legs: cur.slice(), D, P, B, ev: P * B - 1, agree, against, est: cur.some(l => !l.dec) });
+        return;
+      }
+      for (let j = i; j < pool.length; j++) { if (cur.some(c => clash(c, pool[j]))) continue; cur.push(pool[j]); rec(j + 1, cur); cur.pop(); }
+    })(0, []);
+    const key = c => c.legs.map(l => l.id).sort().join('|'), seen = new Set(), pick = (arr, f) => { const c = [...arr].sort(f).find(c => !seen.has(key(c))); if (c) seen.add(key(c)); return c; };
+    const ok = out.filter(c => c.against <= 1);
+    return [
+      ['💎 Best value', 'highest boosted edge with real backing', pick(ok.filter(c => c.P >= 0.12), (a, b) => (b.ev + b.agree * 0.02) - (a.ev + a.agree * 0.02))],
+      ['🔒 Most likely to hit', 'highest chance that still clears your minimum price', pick(ok, (a, b) => b.P - a.P)],
+      ['🔥 Bigger payout', 'more juice, still positive after the boost', pick(ok.filter(c => c.ev > 0 && c.D >= 4), (a, b) => b.D * b.P - a.D * a.P)],
+    ].filter(r => r[2]);
+  }
+  function viewBoost() {
+    const games = bbGames();
+    if (!games.some(g => g.k === S.bb.game)) S.bb.game = [...games].sort((a, b) => b.legs - a.legs)[0]?.k || '';
+    const g = games.find(g => g.k === S.bb.game);
+    const am = d => toAm(d), boostTxt = `${S.bb.boost}%`;
+    const head = `<div class="sec"><h2>🚀 Boost Builder</h2><span>one game · ${S.bb.legs}+ legs · total ${S.bb.minAm >= 0 ? '+' : ''}${S.bb.minAm} or longer · every leg ${S.bb.maxLeg} or longer · never spread + ML together</span></div>
+      <div class="howto">🚀 <b>Why boosts matter:</b> a same-game parlay usually has a big house cut, but a <b>${boostTxt} profit boost</b> can flip it into a +EV bet. Pick the game, set your boost, and it builds the strongest slip by <b>true chance × boosted payout</b>, using legs that the most sources back. Prices are estimates until you type your book's real SGP price.</div>
+      <div class="bbctl">
+        <label>Game <select id="bbGame">${games.map(x => `<option value="${esc(x.k)}" ${x.k === S.bb.game ? 'selected' : ''}>${esc(x.emoji || '')} ${esc(x.game)} · ${esc(fmtTime(x.start))} · ${x.legs} legs</option>`).join('')}</select></label>
+        <label>Boost % <input id="bbBoost" type="number" min="0" step="5" value="${esc(S.bb.boost)}"></label>
+        <label>Min total odds <input id="bbMin" type="number" step="25" value="${esc(S.bb.minAm)}"></label>
+        <label>Legs <select id="bbLegs">${[3, 4].map(n => `<option ${+S.bb.legs === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Shortest leg <select id="bbMax">${[-300, -400, -500, -700].map(n => `<option value="${n}" ${+S.bb.maxLeg === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      </div>`;
+    if (!g) return head + empty('No game today has 3+ legs that fit these rules. Try another sport, or switch off ⬆️ No unders / 🎯 Props only.');
+    const rows = bbCombos(g.items);
+    if (!rows.length) return head + empty('Nothing in this game clears your minimum price with these rules. Try 4 legs or a lower minimum.');
+    return head + `<div class="pgrid">${rows.map(([name, blurb, c], i) => {
+      const k = c.legs.map(l => l.id).sort().join('|'), typed = S.bbPrice[k], D = typed ? E.toDec(typed) : c.D, B = 1 + (D - 1) * (1 + S.bb.boost / 100), ev = c.P * B - 1;
+      return `<div class="parlay ${i === 0 ? 'feat' : ''}"><h3>${name} <span class="odds">${am(D)}</span></h3>
+        <div class="blurb">${blurb} · <b style="color:var(--edge)">${am(B)} with the ${S.bb.boost}% boost</b></div>
+        ${c.legs.map(l => `<div class="pleg" data-open="${esc(l.id)}" style="cursor:pointer">${avatar(l)}<div class="t"><b>${esc(titleOf(l).n)}</b><span class="muted">${esc(titleOf(l).p)} · ${pct(l.fairP, 0)} true ${srcChip(l)}</span></div><b>${l.dec ? toAm(l.dec) : '~' + toAm(legDec(l))}</b></div>`).join('')}
+        <div class="pstats"><div><small>Hit chance</small><b>${pct(c.P, 0)}</b></div><div><small>Boosted EV</small><b style="color:${ev >= 0 ? 'var(--edge)' : 'var(--bad)'}">${signPct(ev)}</b></div><div><small>Sources</small><b>${c.agree}✅ ${c.against ? c.against + '❌' : ''}</b></div><div><small>$10 pays</small><b>$${(10 * B).toFixed(0)}</b></div></div>
+        <label class="bbprice">Your book's SGP price <input data-bbp="${esc(k)}" inputmode="numeric" placeholder="${typed ? '' : 'e.g. +' + Math.round((D - 1) * 100)}" value="${typed ? (typed > 0 ? '+' : '') + typed : ''}"></label>
+        ${c.est && !typed ? '<p class="note" style="margin:4px 0 0">Price is an estimate (some legs only have Kalshi / fair prices). Type the real price for the exact edge.</p>' : ''}
+        <button class="btn small" data-loadparlay="${esc(c.legs.map(l => l.id).join(','))}">Load into slip</button></div>`;
+    }).join('')}</div>
+    <p class="note">Hit chance multiplies each leg's true (no-vig) probability, with a small bump for legs that win together (same player, same team's overs). Same-game parlays are priced by the book's own correlation model, so always build it in your app and check the final number. Not betting advice.</p>`;
   }
   // ---------- 🧗 12-Day Ladder: one ~2x bet a day, roll it all over, a loss sends you back to Day 1 ----------
   function viewClimb() {
@@ -909,8 +1067,8 @@
         <p>The daily GitHub Action writes <code>data/latest.js</code>. Or open ⚙️ Settings, paste your Odds API key and hit ↻ Live refresh.</p>`);
       return;
     }
-    const v = { top: viewTop, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
-    renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'how' || S.tab === 'climb' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
+    const v = { top: viewTop, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
+    renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'boost' ? (card.board || []) : S.tab === 'how' || S.tab === 'climb' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
     $('view').innerHTML = v();
   }
 
@@ -1041,7 +1199,7 @@
     if (e.target.closest('input.pin')) return;
     if (e.target.id === 'moreBtn') { S.shown += 150; render(); return; }
     if (e.target.id === 'liveNow') { refreshLive(true); return; }
-    const el = e.target.closest('[data-add],[data-open],[data-tab],[data-section],[data-allp],[data-best],[data-gltype],[data-newssec],[data-injonly],[data-newsteam],[data-lg],[data-mk],[data-close],[data-loadparlay],#overlay,#slipbar,#liveBtn,#setBtn,#saveSet,#dropLive,#clearSlip,#buildBtn');
+    const el = e.target.closest('[data-add],[data-open],[data-tab],[data-section],[data-allp],[data-best],[data-gltype],[data-flt],[data-newssec],[data-injonly],[data-newsteam],[data-lg],[data-mk],[data-close],[data-loadparlay],#overlay,#slipbar,#liveBtn,#setBtn,#saveSet,#dropLive,#clearSlip,#buildBtn');
     if (!el) return;
     if (el.dataset.add) { e.stopPropagation(); toggleSlip(el.dataset.add); return; }
     if (el.dataset.open) { openDetail(el.dataset.open); return; }
@@ -1049,6 +1207,7 @@
     if (el.dataset.tab) { e.preventDefault(); window.scrollTo({ top: 0 }); S.tab = el.dataset.tab; store.set('tab', S.tab); S.market = 'ALL'; render(); return; }
     if (el.dataset.lg) { S.lg = el.dataset.lg; S.market = 'ALL'; S.team = 'ALL'; render(); return; }
     if (el.dataset.mk) { S.market = el.dataset.mk; render(); return; }
+    if (el.dataset.flt) { const k = el.dataset.flt; S[k] = !S[k]; store.set(k, S[k]); S.shown = 120; render(); return; }
     if (el.dataset.newssec) { S.newsSec = el.dataset.newssec; store.set('newsSec', S.newsSec); render(); return; }
     if (el.dataset.injonly) { S.injOnly = el.dataset.injonly === '1'; render(); return; }
     if (el.dataset.newsteam) { S.team = el.dataset.newsteam; S.tab = 'props'; S.allPlayers = true; store.set('allPlayers', true); render(); return; }
@@ -1088,6 +1247,11 @@
   document.addEventListener('change', e => {
     if (e.target.id === 'sort') { S.sort = e.target.value; render(); }
     if (e.target.id === 'type') { S.type = e.target.value; S.shown = 120; render(); }
+    if (['bbGame', 'bbBoost', 'bbMin', 'bbLegs', 'bbMax'].includes(e.target.id)) {
+      const v = e.target.value, k = { bbGame: 'game', bbBoost: 'boost', bbMin: 'minAm', bbLegs: 'legs', bbMax: 'maxLeg' }[e.target.id];
+      S.bb[k] = k === 'game' ? v : +v || 0; store.set('bb', S.bb); render(); return;
+    }
+    if (e.target.dataset?.bbp != null) { const n = parseInt(String(e.target.value).replace(/[^\d+-]/g, ''), 10); if (Math.abs(n) >= 100) S.bbPrice[e.target.dataset.bbp] = n; else delete S.bbPrice[e.target.dataset.bbp]; render(); return; }
     if (e.target.id === 'ladStart') { S.ladStart = Math.max(1, +e.target.value || 10); store.set('ladStart', S.ladStart); render(); }
     if (e.target.id === 'fDay') { S.day = e.target.value; S.time = 'ALL'; S.shown = 120; render(); }
     if (e.target.id === 'fTime') { S.time = e.target.value; S.shown = 120; render(); }
