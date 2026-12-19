@@ -177,6 +177,16 @@
   .swap { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 3px 6px; cursor: pointer; font-size: 13px; margin-left: 6px; }
   .swap:hover { background: var(--panel2); }
   .injwarn { font-size: 11px; font-weight: 800; color: var(--bad); white-space: nowrap; }
+  .shoplist { display: flex; flex-direction: column; gap: 8px; }
+  .shoprow { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 12px; padding: 9px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
+  .shoprow.hot { border-left-color: var(--edge); }
+  .shoprow summary { cursor: pointer; }
+  .ptab { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+  .ptab td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  .ptab td:first-child { width: 34%; }
+  .pchip { display: inline-block; background: var(--chip); border-radius: 7px; padding: 2px 7px; margin: 2px 3px 2px 0; font-size: 12px; white-space: nowrap; }
+  .pchip.best { background: color-mix(in srgb, var(--accent) 18%, var(--panel2)); font-weight: 800; }
+  .pchip.pos { color: var(--edge); }
   .betlist { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
   .betrow { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
   .betrow.won { border-left-color: var(--edge); } .betrow.lost { border-left-color: var(--bad); } .betrow.pending { border-left-color: var(--accent2); }

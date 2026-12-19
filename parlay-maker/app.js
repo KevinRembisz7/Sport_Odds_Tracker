@@ -64,7 +64,11 @@
     if (card._region === S.region) return; card._region = S.region;
     E.applyBooks([...card.lines, ...card.props], bookMode());
     const k = S.region === 'ca' ? ['caDec', 'caBook'] : S.region === 'us' ? ['usDec', 'usBook'] : null;
-    if (k) for (const x of card.board || []) if (x[k[0]] !== undefined && !x.prices) { x.dec = x[k[0]] || null; x.book = x[k[1]] || ''; x.ev = x.dec ? x.fairP * x.dec - 1 : null; }
+    if (k) for (const x of card.board || []) {
+      if (x[k[0]] === undefined || x.prices) continue;
+      if (x.espnLine && !(x[k[0]] > 0)) continue; // free ESPN/DraftKings line: DraftKings is in both regions, keep its price
+      x.dec = x[k[0]] || null; x.book = x[k[1]] || ''; x.ev = x.dec ? x.fairP * x.dec - 1 : null;
+    }
     const keep = x => x.dec && x.ev >= (x.minEdge ?? 0.005);
     card.lines = card.lines.filter(keep); card.props = card.props.filter(keep);
   }
@@ -170,7 +174,7 @@
   }
 
   // ---------- views ----------
-  const TABS = [['top', '🔥 Top Picks'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
+  const TABS = [['top', '🔥 Top Picks'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['shop', '🔍 Line Shop'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
   function renderTabs() {
     $('tabs').innerHTML = TABS.map(([k, l]) => [k, k === 'sheet' && B365() ? `📋 ${MYB()} Sheet` : l]).map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
     requestAnimationFrame(() => { $('tabs').querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabArrows(); });
@@ -475,6 +479,134 @@
   function betAlerts() {
     const bad = S.bets.filter(b => b.result === 'pending').map(b => ({ b, legs: b.legs.filter(l => !l.custom && new Date(l.start) > Date.now() && injuryOf(l)) })).filter(x => x.legs.length);
     return bad;
+  }
+  // ---------- 🔍 Line Shop: compare every book (bet365 included) for middles, better numbers, arbs and moves ----------
+  // Landing probabilities: NFL margins use a normal curve with historical key-number bumps (3, 7, 10, 6, 4, 14);
+  // other point spreads and football / basketball totals use a normal curve; soccer and hockey totals use Poisson.
+  const erfA = x => { const t = 1 / (1 + 0.3275911 * Math.abs(x)), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; };
+  const PhiA = z => 0.5 * (1 + erfA(z / Math.SQRT2));
+  const SD = { NFL: { sp: 13.5, tot: 13.5 }, NCAAF: { sp: 16, tot: 16 }, NBA: { sp: 12, tot: 18 }, NCAAB: { sp: 10.5, tot: 15 } };
+  const KEYS = { 3: 3.0, 7: 2.0, 10: 1.3, 6: 1.25, 4: 1.15, 14: 1.25, 1: 0.85, 2: 0.85, 17: 1.15 };
+  const POIS = /EPL|LaLiga|SerieA|Bundesliga|Ligue1|MLS|UCL|UEL|UECL|FA Cup|EFL|NHL/;
+  // pmf of the integer outcome: a team's winning margin (spreads) or the game total (totals); mean = market line
+  function pmf(lg, market, mean) {
+    const out = {};
+    if (market === 'totals' && POIS.test(lg)) { const lam = Math.max(0.3, mean); let p = Math.exp(-lam); for (let k = 0; k <= 25; k++) { out[k] = p; p *= lam / (k + 1); } return out; }
+    const sd = SD[lg]?.[market === 'totals' ? 'tot' : 'sp']; if (!sd) return null;
+    const lo = Math.floor(mean - 5 * sd), hi = Math.ceil(mean + 5 * sd); let tot = 0;
+    for (let k = lo; k <= hi; k++) { let p = PhiA((k + 0.5 - mean) / sd) - PhiA((k - 0.5 - mean) / sd); if (lg === 'NFL' && market === 'spreads' && KEYS[Math.abs(k)]) p *= KEYS[Math.abs(k)]; out[k] = p; tot += p; }
+    for (const k in out) out[k] /= tot;
+    return out;
+  }
+  const pGreater = (P, x) => Object.entries(P).reduce((a, [k, p]) => a + (+k > x ? p : 0), 0);
+  const pEq = (P, x) => P[x] || 0;
+  // P(win) and P(push) for one side: totals over/under, or a team's spread (margin = team's points minus the other's)
+  function sideProb(P, market, isOver, point) {
+    if (market === 'totals') return isOver ? { w: pGreater(P, point), push: pEq(P, point) } : { w: 1 - pGreater(P, point) - pEq(P, point), push: pEq(P, point) };
+    return { w: pGreater(P, -point), push: pEq(P, -point) }; // team covers if margin > -point
+  }
+  const evOf = (pr, dec) => pr.w * (dec - 1) - (1 - pr.w - pr.push);
+  function shopGames() {
+    const now = Date.now(), by = {};
+    for (const x of filtered((card.board || []).filter(x => x.type === 'line' && x.fairP && new Date(x.start) > now && ['spreads', 'totals', 'h2h'].includes(x.market) && x.market !== 'team_totals'))) {
+      const g = by[x.eventId] ||= { id: x.eventId, game: x.game, lg: x.lg, emoji: x.emoji, start: x.start, home: x.home, away: x.away, rows: [] };
+      g.rows.push(byId[x.id] || x);
+    }
+    return Object.values(by).sort((a, b) => a.start.localeCompare(b.start));
+  }
+  // the market's own line per game/market: the main (non-alt) row; spreads keyed to the home team
+  function marketModel(g, market) {
+    const main = g.rows.filter(r => r.market === market && !r.alt);
+    if (!main.length) return null;
+    if (market === 'totals') { const o = main.find(r => /^over/i.test(r.pick)); if (!o) return null; const sd = SD[g.lg]?.tot;
+      const mean = POIS.test(g.lg) ? o.point : sd ? o.point + sd * Math.SQRT2 * inverf(2 * o.fairP - 1) : null; return mean == null ? null : { P: pmf(g.lg, 'totals', mean), mean }; }
+    const h = main.find(r => r.team === g.home); if (!h) return null; const sd = SD[g.lg]?.sp; if (!sd) return null;
+    const mean = -h.point + sd * Math.SQRT2 * inverf(2 * h.fairP - 1); // home margin mean
+    return { P: pmf(g.lg, 'spreads', mean), mean, home: g.home };
+  }
+  function inverf(x) { x = Math.max(-0.999, Math.min(0.999, x)); const a = 0.147, l = Math.log(1 - x * x), t = 2 / (Math.PI * a) + l / 2; return Math.sign(x) * Math.sqrt(Math.sqrt(t * t - l / a) - t); }
+  // every priced quote in a game: the board's best book at each number, plus bet365's own number
+  function quotes(g) {
+    const Q = [];
+    for (const r of g.rows) {
+      if (r.dec > 1) Q.push({ r, point: r.point, dec: r.dec, book: r.book || 'book' });
+      if (r.b365?.dec > 1 && !(r.book === 'bet365' && (r.b365.point ?? r.point) === r.point)) Q.push({ r, point: r.b365.point ?? r.point, dec: r.b365.dec, book: 'bet365' });
+    }
+    return Q;
+  }
+  function shopScan() {
+    const out = { middles: [], better: [], arbs: [], moves: [], games: shopGames() };
+    for (const g of out.games) {
+      const Q = quotes(g);
+      // ⚖️ arbs: opposite sides, same number, combined implied < 100%
+      for (const m of ['h2h', 'spreads', 'totals']) {
+        const qs = Q.filter(q => q.r.market === m);
+        for (const a of qs) for (const b of qs) {
+          if (a === b || a.book === b.book && a.r.id === b.r.id) continue;
+          const opp = m === 'totals' ? /^over/i.test(a.r.pick) && /^under/i.test(b.r.pick) && a.point === b.point : a.r.team !== b.r.team && (m === 'h2h' ? a.r.team !== 'Draw' && b.r.team !== 'Draw' && !g.rows.some(r => r.team === 'Draw') : a.point === -b.point);
+          if (!opp || a.r.id > b.r.id && m !== 'totals') continue;
+          const t = 1 / a.dec + 1 / b.dec;
+          if (t < 0.995) out.arbs.push({ g, a, b, edge: 1 / t - 1 });
+        }
+      }
+      // 🎯 middles + 📏 better numbers need a landing model
+      for (const m of ['spreads', 'totals']) {
+        const M = marketModel(g, m); if (!M?.P) continue;
+        const qs = Q.filter(q => q.r.market === m);
+        const prOf = q => m === 'totals' ? sideProb(M.P, 'totals', /^over/i.test(q.r.pick), q.point) : (() => { const home = q.r.team === g.home; const P = home ? M.P : Object.fromEntries(Object.entries(M.P).map(([k, p]) => [-k, p])); return sideProb(P, 'spreads', true, q.point); })();
+        for (const a of qs) for (const b of qs) {
+          if (m === 'totals' ? !(/^over/i.test(a.r.pick) && /^under/i.test(b.r.pick) && b.point > a.point) : !(a.r.team !== b.r.team && a.point + b.point > 0)) continue;
+          if (m === 'spreads' && a.r.id > b.r.id) continue;
+          const pa = prOf(a), pb = prOf(b);
+          // both win in the gap: P(both) = pa + pb - 1 (+ pushes counted as no-loss)
+          const both = Math.max(0, pa.w + pb.w - 1), ev = (pa.w * (a.dec - 1) - (1 - pa.w - pa.push)) + (pb.w * (b.dec - 1) - (1 - pb.w - pb.push));
+          const half = pa.push + pb.push; // one side pushes (stake back) while the other wins
+          if (both < 0.01 && half < 0.02) continue;
+          out.middles.push({ g, a, b, both, half, ev: ev / 2, m });
+        }
+        // better number at bet365 than the market's best price, for the same side
+        for (const r of g.rows.filter(r => r.market === m && !r.alt && r.b365?.point != null && r.b365.point !== r.point && r.dec > 1)) {
+          const over = /^over/i.test(r.pick), better = m === 'totals' ? (over ? r.b365.point < r.point : r.b365.point > r.point) : r.b365.point > r.point;
+          const evBoard = evOf(prOf({ r, point: r.point }), r.dec), ev365 = evOf(prOf({ r, point: r.b365.point }), r.b365.dec);
+          out.better.push({ g, r, better, evBoard, ev365 });
+        }
+      }
+      // 📈 bet365 moves since its first number today
+      for (const r of g.rows) {
+        const o = r.b365open, n = r.b365; if (!o || !n) continue;
+        const dp = (n.point ?? 0) - (o.point ?? 0), dd = n.dec - o.dec;
+        if (dp || Math.abs(1 / n.dec - 1 / o.dec) >= 0.02) out.moves.push({ g, r, o, n, dp, dd });
+      }
+    }
+    out.middles.sort((a, b) => b.ev - a.ev); out.better.sort((a, b) => Math.max(b.ev365, b.evBoard) - Math.max(a.ev365, a.evBoard)); out.arbs.sort((a, b) => b.edge - a.edge);
+    return out;
+  }
+  const qTxt = q => `${q.r.market === 'totals' ? (/^over/i.test(q.r.pick) ? 'Over ' : 'Under ') + q.point : `${esc(q.r.team)} ${q.r.market === 'h2h' ? 'ML' : (q.point > 0 ? '+' : '') + q.point}`} <b>${toAm(q.dec)}</b> <span class="muted">${esc(q.book)}</span>`;
+  function viewShop() {
+    const sc = shopScan(), now = Date.now();
+    const gapTxt = x => x.m === 'totals' ? `total lands ${x.b.point - x.a.point === 1 ? 'on ' + Math.ceil(x.a.point) : 'between ' + x.a.point + ' and ' + x.b.point}` : `margin lands between the two numbers`;
+    const mids = sc.middles.filter(x => x.ev > -0.03).slice(0, 12), better = sc.better.filter(x => x.better && x.ev365 > x.evBoard && x.ev365 > -0.03).slice(0, 14), moves = sc.moves.slice(0, 16);
+    const sec = (t, sub, body) => `<div class="sec"><h2>${t}</h2><span>${sub}</span></div>${body}`;
+    return `<div class="sec"><h2>🔍 Line Shop</h2><span>every book side by side, bet365 included · ${sc.games.length} games</span></div>
+      <div class="howto">🔍 <b>How to use it:</b> books don't always agree. When one hangs a different number, you can get a better line for free, hit a <b>middle</b> (bet both sides and win both if the score lands in the gap) or, rarely, lock an <b>arb</b>. EV is per $1 on each side and uses how often games land on each number (NFL 3 and 7 are huge).</div>
+      ${sc.arbs.length ? sec('⚖️ Arbs', 'both sides priced under 100%: profit either way (check the prices are still up)', `<div class="shoplist">${sc.arbs.slice(0, 6).map(x => `<div class="shoprow hot"><div><span class="tag">${esc(x.g.lg)}</span> <b>${esc(x.g.game)}</b> <span class="muted">${esc(fmtTime(x.g.start))}</span></div><div>${qTxt(x.a)} + ${qTxt(x.b)}</div><div class="good">+${(x.edge * 100).toFixed(1)}% locked</div></div>`).join('')}</div>`) : ''}
+      ${sec('🎯 Middles', 'bet both sides at two different numbers · win both if it lands in the gap', mids.length ? `<div class="shoplist">${mids.map(x => `<div class="shoprow ${x.ev > 0 ? 'hot' : ''}"><div><span class="tag">${esc(x.g.lg)}</span> <b>${esc(x.g.game)}</b> <span class="muted">${esc(fmtTime(x.g.start))}</span></div>
+        <div>${qTxt(x.a)} &nbsp;+&nbsp; ${qTxt(x.b)}</div><div><span class="muted">${x.both >= 0.01 ? `both win ${pct(x.both, 1)} of the time, if the ${gapTxt(x)}` : `half middle: ${pct(x.half, 1)} of the time one side wins and the other pushes (stake back)`}</span> · <b style="color:${x.ev >= 0 ? 'var(--edge)' : 'var(--bad)'}">${signPct(x.ev)} EV</b>${x.ev < 0 ? ' <span class="muted">(close, not quite worth it)</span>' : ''}</div></div>`).join('')}</div>`
+        : empty('No middles today with these filters. They show up when two books hang different numbers on the same game.'))}
+      ${sec('📏 Better number at bet365', 'bet365 hangs a better number than the market for this side', better.length ? `<div class="shoplist">${better.map(x => `<div class="shoprow ${x.ev365 > 0 ? 'hot' : ''}"><div><span class="tag">${esc(x.g.lg)}</span> <b>${esc(x.g.game)}</b> <span class="muted">${esc(fmtTime(x.g.start))}</span></div>
+        <div>✅ <b>bet365 ${x.r.market === 'totals' ? (/^over/i.test(x.r.pick) ? 'Over ' : 'Under ') + x.r.b365.point : esc(x.r.team) + ' ' + (x.r.b365.point > 0 ? '+' : '') + x.r.b365.point} ${toAm(x.r.b365.dec)}</b> <span class="muted">EV ${signPct(x.ev365)}</span> vs ${esc(x.r.pick)} ${toAm(x.r.dec)} ${esc(x.r.book)} <span class="muted">EV ${signPct(x.evBoard)}</span></div></div>`).join('')}</div>`
+        : empty('bet365 has the same numbers as the market right now.'))}
+      ${sec('📈 bet365 moves today', 'since bet365\'s first number of the day', moves.length ? `<div class="shoplist">${moves.map(x => `<div class="shoprow"><div><span class="tag">${esc(x.g.lg)}</span> <b>${esc(x.g.game)}</b></div><div>${esc(x.r.market === 'h2h' ? x.r.team + ' ML' : x.r.market === 'totals' ? (/^over/i.test(x.r.pick) ? 'Over' : 'Under') : x.r.team)}:
+        ${x.r.market === 'h2h' ? '' : `${x.o.point} → <b>${x.n.point}</b> · `}${toAm(x.o.dec)} → <b>${toAm(x.n.dec)}</b> ${x.dp || x.dd ? (x.r.market === 'totals' ? '' : (1 / x.n.dec > 1 / x.o.dec ? '<span class="good">▲ money coming in</span>' : '<span class="bad">▼ drifting</span>')) : ''}</div></div>`).join('')}</div>`
+        : empty('No bet365 moves yet today. They show up after a few refreshes.'))}
+      ${sec('💸 Price board', 'every book on each game · ⭐ = best price', `<div class="shoplist">${sc.games.slice(0, S.shown).map(g => {
+        const main = g.rows.filter(r => !r.alt && r.dec);
+        if (!main.length) return '';
+        return `<details class="shoprow"><summary><span class="tag">${esc(g.lg)}</span> <b>${esc(g.game)}</b> <span class="muted">${esc(fmtTime(g.start))} · ${main.length} lines</span></summary>
+          <table class="ptab"><tbody>${main.map(r => { const px = [...(r.px || []), ...(r.b365 && b365Same(r) && !(r.px || []).some(p => p[0] === 'bet365') ? [['bet365', r.b365.dec]] : [])].sort((a, b) => b[1] - a[1]);
+            return `<tr><td><b>${esc(r.pick)}</b><br><span class="muted">fair ${toAm(1 / r.fairP)} · ${pct(r.fairP, 0)}</span></td><td>${(px.length ? px : [[r.book, r.dec]]).slice(0, 8).map((p, i) => `<span class="pchip ${i === 0 ? 'best' : ''} ${p[1] * r.fairP - 1 >= 0.01 ? 'pos' : ''}">${i === 0 ? '⭐ ' : ''}${esc(p[0])} ${toAm(p[1])}</span>`).join('')}${r.b365 && !b365Same(r) ? `<span class="pchip">bet365 ${(r.b365.point > 0 && r.market !== 'totals' ? '+' : '') + r.b365.point} ${toAm(r.b365.dec)}</span>` : ''}</td></tr>`; }).join('')}</tbody></table></details>`;
+      }).join('')}</div>${sc.games.length > S.shown ? '<button class="btn" id="moreBtn">Show more games</button>' : ''}`)}
+      <p class="note">Middle and better-number EVs come from a landing model (normal curve, NFL key numbers, Poisson for soccer and hockey), so they're estimates. Prices move fast: always check them in the app before betting. Not betting advice.</p>`;
   }
   // ---------- 🚀 Boost Builder: the best same-game parlay for a profit boost, under your book's rules ----------
   // Legs come from one game. Price per leg = the sportsbook price we pulled, or (no book price) the fair price minus a
@@ -1220,8 +1352,8 @@
         <p>The daily GitHub Action writes <code>data/latest.js</code>. Or open ⚙️ Settings, paste your Odds API key and hit ↻ Live refresh.</p>`);
       return;
     }
-    const v = { top: viewTop, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
-    renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'boost' ? (card.board || []) : S.tab === 'how' || S.tab === 'climb' || S.tab === 'mybets' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
+    const v = { top: viewTop, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, shop: viewShop, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
+    renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'boost' || S.tab === 'shop' ? (card.board || []).filter(x => S.tab === 'boost' || x.type === 'line') : S.tab === 'how' || S.tab === 'climb' || S.tab === 'mybets' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
     $('view').innerHTML = v();
   }
 

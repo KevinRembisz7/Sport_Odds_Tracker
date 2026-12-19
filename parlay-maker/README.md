@@ -33,6 +33,13 @@ Daily +EV sports picks, **player props** and parlays. Every price is checked aga
 - **☀️ Morning brief** (Top Picks): today's expert-pick count, starters who are out (with the best injury play), and the latest injury headlines.
 - **📒 My Bets**: log the slips you actually place: from the 🧾 slip, from any 🚀 Boost Builder slip, or typed in (for example from another chat). Legs picked from the board grade themselves from ESPN box scores in the browser (no credits). Typed-in legs get a ✅ / ❌ / ➖ from you. It handles profit boosts and bonus bets, shows profit, ROI and W-L overall and by source (📊 Edge Lab, 💬 other chat, 🧠 your own picks), and draws a running-profit chart. Bets are saved in your browser; Export / Import moves them to another device.
 - **bet365 lines (MoviOdds)**: with a free MoviOdds key (GitHub secret `MOVIODDS_KEY`), every build and refresh pulls bet365's moneyline, spread and total (soccer: 3-way result) for NFL, NCAAF, NBA, NCAAB, NHL, MLB and the big soccer leagues. That's one request per sport, well inside the free 5,000 a month. bet365 counts as a book in both the Canadian and US regions, so it can win best price. In bet365 mode the site uses bet365's real price automatically (you can still type one in), and shows bet365's own number when its line differs from ours. Free keys only cover main lines; bet365 player props need a paid MoviOdds plan.
+- **🔍 Line Shop**: every book side by side, bet365 included:
+  - **🎯 Middles**: bet both sides at two different numbers and win both if the score lands in the gap. Half middles, where one side pushes, are included. Each one comes with its EV.
+  - **📏 Better number at bet365**: the same side at a better number, and which price is worth more.
+  - **⚖️ Arbs**: both sides priced under 100%.
+  - **📈 bet365 moves today**: changes since bet365's first number of the day.
+  - **💸 Price board**: every book per line, with the best one starred.
+  - **How landing chances are estimated**: NFL margins use a normal curve with historical key-number bumps (3, 7, 10, 6, 4, 14), other spreads and football/basketball totals use a normal curve, and soccer and hockey totals use Poisson. All estimates, so check prices in the app.
 - **📋 bet365 sheet**: The Odds API doesn't carry bet365, so the card ships fair odds for every line and prop. You type in bet365's price and the app computes your edge.
 
 ## Files

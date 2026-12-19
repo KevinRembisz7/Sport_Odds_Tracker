@@ -332,6 +332,7 @@
       const best = sorted.find(p => ok(p.key)), ca = sorted.find(p => CA_BOOKS.test(p.key)), us = sorted.find(p => US_BOOKS.test(p.key));
       l.dec = best?.dec ?? null; l.book = best?.title ?? ''; l.ev = best ? l.fairP * best.dec - 1 : -1;
       l.caDec = ca?.dec ?? 0; l.caBook = ca?.title ?? ''; l.usDec = us?.dec ?? 0; l.usBook = us?.title ?? '';
+      if (l.type === 'line') l.px = sorted.map(p => [p.title, +p.dec.toFixed(3)]);
     }
     return items;
   }
@@ -797,7 +798,7 @@
 
   // ESPN matchup + player analysis and prebuilt parlays. Free (no odds credits), so it can be re-run on a saved card.
   const BOARD_KEEP = ['id', 'type', 'eventId', 'sport', 'lg', 'emoji', 'game', 'home', 'away', 'team', 'market', 'point', 'pick',
-    'player', 'side', 'statLabel', 'fairP', 'src', 'start', 'alt', 'oneSided', 'dec', 'book', 'ev', 'caDec', 'caBook', 'usDec', 'usBook', 'b365'];
+    'player', 'side', 'statLabel', 'fairP', 'src', 'start', 'alt', 'oneSided', 'dec', 'book', 'ev', 'caDec', 'caBook', 'usDec', 'usBook', 'b365', 'b365open', 'px'];
 
   // Evening top-up: the morning build spends the day's budget soonest-game-first, so late tips (10 PM ET NBA, West
   // Coast NHL) often end up with no sportsbook props. This buys props only for games starting in the next few hours
@@ -1063,9 +1064,10 @@
     // start clean every run: undo the previous run's bet365 prices on board rows (they keep the pre-bet365 values)
     for (const x of rows) {
       if (x.prices) continue;
-      if (!x.pre365) x.pre365 = x.book === 'bet365' || x.caBook === 'bet365' || x.usBook === 'bet365' ? { dec: null, book: '', ev: null, caDec: 0, caBook: '', usDec: 0, usBook: '' }
-        : { dec: x.dec ?? null, book: x.book || '', ev: x.ev ?? null, caDec: x.caDec || 0, caBook: x.caBook || '', usDec: x.usDec || 0, usBook: x.usBook || '' };
-      Object.assign(x, x.pre365); delete x.b365;
+      // only bet365's own fields are undone; any other book's price stays
+      if (!x.pre365) x.pre365 = { dec: x.book === 'bet365' ? null : x.dec ?? null, book: x.book === 'bet365' ? '' : x.book || '', ev: x.book === 'bet365' ? null : x.ev ?? null,
+        caDec: x.caBook === 'bet365' ? 0 : x.caDec || 0, caBook: x.caBook === 'bet365' ? '' : x.caBook || '', usDec: x.usBook === 'bet365' ? 0 : x.usDec || 0, usBook: x.usBook === 'bet365' ? '' : x.usBook || '' };
+      Object.assign(x, x.pre365); delete x.b365; if (x.px) x.px = x.px.filter(p => p[0] !== 'bet365');
     }
     for (const x of card.lines || []) delete x.b365;
     let n = 0;
@@ -1078,12 +1080,13 @@
         if (x.team === 'Draw') hit = q.find(z => /Full Time Result/.test(z.group_name) && /draw/i.test(z.side || z.label || ''));
         else hit = q.find(z => (z.line === 'To Win' || /Full Time Result/.test(z.group_name)) && side(z.side || z.label || ''));
         if (hit) x.b365 = { dec: +hit.odds_dec };
+        if (x.b365 && !x.b365open) x.b365open = { ...x.b365, at: now.toISOString() };
       } else if (x.market === 'spreads') {
         const z = q.find(z => z.line === 'Line' && side(z.side || ''));
-        if (z) { x.b365 = { dec: +z.odds_dec, point: +z.handicap }; if (+z.handicap === x.point) hit = z; }
+        if (z) { x.b365 = { dec: +z.odds_dec, point: +z.handicap }; if (+z.handicap === x.point) hit = z; if (!x.b365open) x.b365open = { ...x.b365, at: now.toISOString() }; }
       } else if (x.market === 'totals') {
         const over = /^over/i.test(x.pick || x.side || ''), z = q.find(z => (z.line === 'Total' || /Goals Over\/Under|Total Goals/i.test(z.group_name || '')) && (over ? /over/i : /under/i).test(z.side || z.label || ''));
-        if (z) { x.b365 = { dec: +z.odds_dec, point: +z.handicap }; if (+z.handicap === x.point) hit = z; }
+        if (z) { x.b365 = { dec: +z.odds_dec, point: +z.handicap }; if (+z.handicap === x.point) hit = z; if (!x.b365open) x.b365open = { ...x.b365, at: now.toISOString() }; }
       }
       if (!hit || !(+hit.odds_dec > 1.01)) continue;
       const dec = +hit.odds_dec;
@@ -1092,13 +1095,14 @@
         if (!x.dec || dec > x.dec) { x.dec = dec; x.book = 'bet365'; x.ev = x.fairP * dec - 1; }
         if (!x.caDec || dec > x.caDec) { x.caDec = dec; x.caBook = 'bet365'; }
         if (!x.usDec || dec > x.usDec) { x.usDec = dec; x.usBook = 'bet365'; }
+        x.px = [...(x.px || []).filter(p => p[0] !== 'bet365'), ['bet365', +dec.toFixed(3)]];
       }
       n++;
     }
     applyBooks(card.lines || [], card.books ?? 'ca');
     // keep the board's copy of each priced line in step
     const byLine = Object.fromEntries((card.lines || []).map(l => [l.id, l]));
-    for (const x of rows) { const l = byLine[x.id]; if (l) Object.assign(x, { dec: l.dec, book: l.book, ev: l.ev, caDec: l.caDec, caBook: l.caBook, usDec: l.usDec, usBook: l.usBook, b365: l.b365 || x.b365 }); }
+    for (const x of rows) { const l = byLine[x.id]; if (l) Object.assign(x, { dec: l.dec, book: l.book, ev: l.ev, caDec: l.caDec, caBook: l.caBook, usDec: l.usDec, usBook: l.usBook, b365: l.b365 || x.b365, b365open: x.b365open || l.b365open, px: l.px || x.px }); }
     const matched = Object.values(games).filter(Boolean).length;
     log(`bet365 (MoviOdds): ${matched} games matched, ${n} lines priced from ${Object.keys(boards).length} sport boards`);
     return n;
