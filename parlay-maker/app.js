@@ -16,7 +16,7 @@
     key: store.get('key', ''), budget: store.get('budget2', 8), allBooks: store.get('allBooks', false), region: store.get('region', store.get('allBooks', false) ? 'all' : 'ca'),
     unit: store.get('unit', 0), day: 'ALL', time: 'ALL', team: 'ALL', glType: store.get('glType', 'ALL'),
     myBook: store.get('myBook', 'bet365'), section: store.get('section', 'props'), allPlayers: store.get('allPlayers', false), ladStart: store.get('ladStart', 10), noUnders: store.get('noUnders', false), propsOnly: store.get('propsOnly', false),
-    bb: store.get('bb', { game: '', boost: 50, minAm: 100, legs: 3, maxLeg: -500 }), bbPrice: {}, newsSec: store.get('newsSec', 'plays'), injOnly: false, bestOnly: store.get('bestOnly', false), prices: store.get('prices', {}), type: 'ALL', shown: 120,
+    bb: store.get('bb', { game: '', boost: 50, minAm: 100, legs: 3, maxLeg: -500 }), bbPrice: {}, bets: store.get('bets', []), newsSec: store.get('newsSec', 'plays'), injOnly: false, bestOnly: store.get('bestOnly', false), prices: store.get('prices', {}), type: 'ALL', shown: 120,
   };
   // "My sportsbook": any book you type prices in from (bet365 and the Canadian books The Odds API doesn't carry),
   // or 'best' = the best pulled price in your region (US / Canada / all)
@@ -166,7 +166,7 @@
   }
 
   // ---------- views ----------
-  const TABS = [['top', '🔥 Top Picks'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['record', '📈 Record'], ['how', '📘 How it works']];
+  const TABS = [['top', '🔥 Top Picks'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
   function renderTabs() {
     $('tabs').innerHTML = TABS.map(([k, l]) => [k, k === 'sheet' && B365() ? `📋 ${MYB()} Sheet` : l]).map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
     requestAnimationFrame(() => { $('tabs').querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabArrows(); });
@@ -517,9 +517,110 @@
         <div class="pstats"><div><small>Hit chance</small><b>${pct(c.P, 0)}</b></div><div><small>Boosted EV</small><b style="color:${ev >= 0 ? 'var(--edge)' : 'var(--bad)'}">${signPct(ev)}</b></div><div><small>Sources</small><b>${c.agree}✅ ${c.against ? c.against + '❌' : ''}</b></div><div><small>$10 pays</small><b>$${(10 * B).toFixed(0)}</b></div></div>
         <label class="bbprice">Your book's SGP price <input data-bbp="${esc(k)}" inputmode="numeric" placeholder="${typed ? '' : 'e.g. +' + Math.round((D - 1) * 100)}" value="${typed ? (typed > 0 ? '+' : '') + typed : ''}"></label>
         ${c.est && !typed ? '<p class="note" style="margin:4px 0 0">Price is an estimate (some legs only have Kalshi / fair prices). Type the real price for the exact edge.</p>' : ''}
-        <button class="btn small" data-loadparlay="${esc(c.legs.map(l => l.id).join(','))}">Load into slip</button></div>`;
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small primary" data-logbb="${esc(c.legs.map(l => l.id).join(','))}" data-logdec="${D}">📒 Log bet</button><button class="btn small" data-loadparlay="${esc(c.legs.map(l => l.id).join(','))}">Load into slip</button></div></div>`;
     }).join('')}</div>
     <p class="note">Hit chance multiplies each leg's true (no-vig) probability, with a small bump for legs that win together (same player, same team's overs). Same-game parlays are priced by the book's own correlation model, so always build it in your app and check the final number. Not betting advice.</p>`;
+  }
+  // ---------- 📒 My Bets: every slip you actually place, auto-graded, with real ROI by source ----------
+  // Saved in this browser (localStorage). Legs picked from the board grade themselves from ESPN box scores;
+  // typed-in legs (e.g. from another chat) get a ✅ / ❌ from you. Export / import moves them between devices.
+  const SRC = { edge: '📊 Edge Lab', chat: '💬 Other chat', own: '🧠 My own pick' };
+  const betDay = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(d)).replace(/-/g, '');
+  const saveBets = () => store.set('bets', S.bets);
+  function betMoney(b) {
+    const voids = (b.legs || []).filter(l => l.result === 'void' || l.result === 'push');
+    let dec = b.dec; for (const l of voids) if (l.dec && b.legs.length > 1) dec = Math.max(1, dec / l.dec);
+    const stake = b.bonus ? 0 : b.stake, win = b.stake * (dec - 1) * (1 + (b.boost || 0) / 100);
+    if (b.result === 'won') return { staked: stake, profit: win };
+    if (b.result === 'lost') return { staked: stake, profit: -stake };
+    if (b.result === 'push' || b.result === 'void') return { staked: stake, profit: 0 };
+    return { staked: stake, profit: null, toWin: win };
+  }
+  let grading = false;
+  async function gradeMyBets() {
+    if (grading) return; grading = true;
+    const cache = {}, getJSON = u => cache[u] ||= fetch(u).then(r => r.json()).catch(() => null), now = Date.now();
+    let changed = false;
+    for (const b of S.bets) {
+      if (b.manual || b.result !== 'pending' || !b.legs?.length) continue;
+      for (const l of b.legs) {
+        if (l.custom || (l.result && l.result !== 'pending') || !l.start || new Date(l.start) > now - 3.5 * 36e5) continue;
+        const r = await E.gradeLeg(l, getJSON).catch(() => null);
+        if (r && r.result !== 'pending') { Object.assign(l, r); changed = true; }
+      }
+      if (b.legs.every(l => !l.custom)) { const r = E.parlayResult(b.legs); if (r !== b.result && r !== 'pending') { b.result = r; changed = true; } }
+    }
+    grading = false;
+    if (changed) { saveBets(); if (S.tab === 'mybets') render(); }
+  }
+  function betStats(list) {
+    const done = list.filter(b => ['won', 'lost', 'push', 'void'].includes(b.result));
+    const W = done.filter(b => b.result === 'won').length, L = done.filter(b => b.result === 'lost').length;
+    const staked = done.reduce((a, b) => a + betMoney(b).staked, 0), profit = done.reduce((a, b) => a + betMoney(b).profit, 0);
+    const open = list.filter(b => b.result === 'pending');
+    return { n: list.length, done: done.length, W, L, P: done.length - W - L, staked, profit, roi: staked ? profit / staked : null,
+      open: open.length, risk: open.reduce((a, b) => a + (b.bonus ? 0 : b.stake), 0), toWin: open.reduce((a, b) => a + (betMoney(b).toWin || 0), 0) };
+  }
+  function profitChart(list) {
+    const done = list.filter(b => betMoney(b).profit != null).sort((a, b) => a.at.localeCompare(b.at));
+    if (done.length < 2) return '';
+    let run = 0; const pts = [0, ...done.map(b => run += betMoney(b).profit)];
+    const W = 600, H = 120, lo = Math.min(0, ...pts), hi = Math.max(0, ...pts), y = v => H - 8 - (v - lo) / ((hi - lo) || 1) * (H - 16), x = i => 8 + i / (pts.length - 1) * (W - 16);
+    const path = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    return `<svg class="pchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Running profit">
+      <line x1="8" x2="${W - 8}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)" stroke-dasharray="4 4"/>
+      <path d="${path}" fill="none" stroke="${run >= 0 ? 'var(--edge)' : 'var(--bad)'}" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
+  }
+  const money = v => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
+  function viewMyBets() {
+    gradeMyBets();
+    const all = S.bets, tot = betStats(all);
+    const tile = (k, l) => { const st = betStats(all.filter(b => b.source === k)); return st.n ? `<div class="kpi"><div class="l">${l}</div><div class="v" style="color:${st.profit >= 0 ? 'var(--edge)' : 'var(--bad)'}">${st.done ? money(st.profit) : '—'}</div>
+      <div class="s">${st.W}-${st.L}${st.P ? '-' + st.P : ''} · ROI ${st.roi == null ? '—' : signPct(st.roi)} · ${st.open} open</div></div>` : ''; };
+    const rows = [...all].sort((a, b) => b.at.localeCompare(a.at));
+    const res = r => `<span class="res ${esc(r)}">${r === 'won' ? '✅ Won' : r === 'lost' ? '❌ Lost' : r === 'push' ? '➖ Push' : r === 'void' ? '⚪ Void' : '⏳ Pending'}</span>`;
+    return `<div class="sec"><h2>📒 My Bets</h2><span>every slip you actually place · auto-graded from box scores · real ROI</span></div>
+      <div class="howto">📒 Log a bet from your <b>🧾 slip</b>, from any <b>🚀 Boost Builder</b> slip, or type one in (like the ones from your other chat). Board legs grade themselves; typed legs get a ✅ / ❌ from you. <b>Saved in this browser</b>: use Export to back up or move to another device.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn primary" id="addBet">+ Add a bet</button><button class="btn" id="betExport">⬇️ Export</button><label class="btn" style="cursor:pointer">⬆️ Import<input id="betImport" type="file" accept="application/json" hidden></label></div>
+      ${all.length ? `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+        <div class="kpi"><div class="l">Total profit</div><div class="v" style="color:${tot.profit >= 0 ? 'var(--edge)' : 'var(--bad)'}">${money(tot.profit)}</div><div class="s">ROI ${tot.roi == null ? '—' : signPct(tot.roi)} on ${money(tot.staked)} staked</div></div>
+        <div class="kpi"><div class="l">Record</div><div class="v">${tot.W}-${tot.L}${tot.P ? '-' + tot.P : ''}</div><div class="s">${tot.done} settled · ${tot.open} open (${money(tot.risk)} risked, ${money(tot.toWin)} to win)</div></div>
+        ${tile('edge', '📊 Edge Lab')}${tile('chat', '💬 Other chat')}${tile('own', '🧠 My own picks')}</div>
+        ${profitChart(all)}
+        <div class="betlist">${rows.map(b => { const m = betMoney(b); return `<div class="betrow ${esc(b.result)}">
+          <div class="bhead"><span class="tag">${esc(SRC[b.source] || b.source)}</span><span class="muted">${esc(new Date(b.at).toLocaleDateString([], { month: 'short', day: 'numeric' }))}</span>${b.boost ? `<span class="tag">🚀 +${b.boost}%</span>` : ''}${b.bonus ? '<span class="tag">🎁 bonus bet</span>' : ''}<span class="spacer"></span>${res(b.result)}</div>
+          ${b.label ? `<b>${esc(b.label)}</b>` : ''}
+          <ul>${(b.legs || []).map(l => `<li>${l.custom && b.result !== 'pending' ? (b.result === 'won' ? '✅' : b.result === 'lost' ? '❌' : '➖') : l.result === 'won' ? '✅' : l.result === 'lost' ? '❌' : l.result === 'push' || l.result === 'void' ? '➖' : '⏳'} ${esc(l.pick)}${l.actual ? ` <span class="muted">(${esc(l.actual)})</span>` : ''}${l.custom ? ' <span class="muted" title="typed in: mark it yourself">✍️</span>' : ''}</li>`).join('')}</ul>
+          <div class="bfoot"><span>${toAm(b.dec)} · ${money(b.stake)}${m.profit != null ? ` → <b style="color:${m.profit >= 0 ? 'var(--edge)' : 'var(--bad)'}">${m.profit >= 0 ? '+' : ''}${money(m.profit)}</b>` : ` · to win ${money(m.toWin)}`}</span><span class="spacer"></span>
+            <button class="btn small" data-betres="${esc(b.id)}|won">✅</button><button class="btn small" data-betres="${esc(b.id)}|lost">❌</button><button class="btn small" data-betres="${esc(b.id)}|push">➖</button>${b.manual ? `<button class="btn small" data-betres="${esc(b.id)}|auto" title="Back to auto-grading">🔄</button>` : ''}<button class="btn small" data-betdel="${esc(b.id)}" title="Delete">🗑</button></div></div>`; }).join('')}</div>`
+      : empty('No bets logged yet. Tap 📒 Log bet on your slip or a Boost Builder slip, or + Add a bet to type one in.')}`;
+  }
+  // the log form: prefilled from a slip / Boost slip, or blank for a typed-in bet
+  let pendingLog = null;
+  function openLogBet(pre = {}) {
+    pendingLog = pre;
+    const legs = pre.legs || [];
+    openDrawer('📒 Log a bet', `<div class="form">
+      ${legs.length ? `<div class="howto" style="margin:0">${legs.map(l => `• ${esc(l.pick)}`).join('<br>')}<br><span class="muted">These grade themselves from box scores.</span></div>`
+        : `<label>Legs (one per line) <textarea id="lbLegs" rows="4" placeholder="Josh Allen over 224.5 passing yards&#10;James Cook anytime TD&#10;Bills ML"></textarea></label><p class="note" style="margin-top:-6px">Typed-in legs don't grade themselves: mark the bet ✅ / ❌ after the game.</p>`}
+      <label>Name (optional) <input id="lbName" value="${esc(pre.label || '')}" placeholder="e.g. Cook in the Cold SGP"></label>
+      <label>Odds (American, from your book) <input id="lbOdds" inputmode="numeric" value="${pre.dec ? toAm(pre.dec).replace('−', '-') : ''}" placeholder="+450"></label>
+      <label>Stake ($) <input id="lbStake" type="number" min="0" step="0.5" value="${esc(pre.stake || 10)}"></label>
+      <label>Profit boost % <input id="lbBoost" type="number" min="0" step="5" value="${esc(pre.boost || 0)}"></label>
+      <label><span><input id="lbBonus" type="checkbox"> 🎁 Bonus / free bet (stake isn't returned)</span></label>
+      <label>Where the pick came from <select id="lbSrc">${Object.entries(SRC).map(([k, l]) => `<option value="${k}" ${k === (pre.source || (legs.length ? 'edge' : 'chat')) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <button class="btn primary" id="saveBet">Save bet</button></div>`);
+  }
+  function saveLoggedBet() {
+    const pre = pendingLog || {}, am = parseInt(String($('lbOdds').value).replace(/[^\d+-]/g, ''), 10);
+    if (!(Math.abs(am) >= 100)) { $('lbOdds').focus(); $('lbOdds').style.borderColor = 'var(--bad)'; return; }
+    let legs = (pre.legs || []).map(l => ({ ...E.snap(l), result: 'pending' }));
+    if (!legs.length) legs = String($('lbLegs')?.value || '').split('\n').map(t => t.trim()).filter(Boolean).map(t => ({ pick: t.slice(0, 120), custom: true, result: 'pending' }));
+    if (!legs.length) { $('lbLegs')?.focus(); return; }
+    const b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(), source: $('lbSrc').value,
+      label: $('lbName').value.trim().slice(0, 80), legs, dec: E.toDec(am), stake: Math.max(0, +$('lbStake').value || 0), boost: Math.max(0, +$('lbBoost').value || 0),
+      bonus: $('lbBonus').checked, result: 'pending', manual: legs.some(l => l.custom) };
+    S.bets.push(b); saveBets(); closeAll(); S.tab = 'mybets'; render();
   }
   // ---------- 🧗 12-Day Ladder: one ~2x bet a day, roll it all over, a loss sends you back to Day 1 ----------
   function viewClimb() {
@@ -1072,8 +1173,8 @@
         <p>The daily GitHub Action writes <code>data/latest.js</code>. Or open ⚙️ Settings, paste your Odds API key and hit ↻ Live refresh.</p>`);
       return;
     }
-    const v = { top: viewTop, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
-    renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'boost' ? (card.board || []) : S.tab === 'how' || S.tab === 'climb' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
+    const v = { top: viewTop, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
+    renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'boost' ? (card.board || []) : S.tab === 'how' || S.tab === 'climb' || S.tab === 'mybets' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
     $('view').innerHTML = v();
   }
 
@@ -1153,7 +1254,7 @@
       ${s.ev < 0 ? '<div class="warnbox">Negative EV — Kelly says bet $0.</div>' : ''}
       ${same ? '<div class="warnbox">⚠ Two legs from the same game are correlated — the hit % is unreliable and many books will block it.</div>' : ''}
       ${reds.length ? `<div class="warnbox">🔴 Matchup data fades: ${reds.map(l => esc(l.pick)).join(', ')}</div>` : ''}
-      <button class="btn" id="clearSlip">Clear slip</button>` : '<div class="empty">Tap <b>+ Slip</b> on any pick.</div>');
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="logSlip">📒 Log this bet</button><button class="btn" id="clearSlip">Clear slip</button></div>` : '<div class="empty">Tap <b>+ Slip</b> on any pick.</div>');
   }
 
   // ---------- settings + live refresh ----------
@@ -1204,7 +1305,7 @@
     if (e.target.closest('input.pin')) return;
     if (e.target.id === 'moreBtn') { S.shown += 150; render(); return; }
     if (e.target.id === 'liveNow') { refreshLive(true); return; }
-    const el = e.target.closest('[data-add],[data-open],[data-tab],[data-section],[data-allp],[data-best],[data-gltype],[data-flt],[data-newssec],[data-injonly],[data-newsteam],[data-lg],[data-mk],[data-close],[data-loadparlay],#overlay,#slipbar,#liveBtn,#setBtn,#saveSet,#dropLive,#clearSlip,#buildBtn');
+    const el = e.target.closest('[data-add],[data-open],[data-tab],[data-section],[data-allp],[data-best],[data-gltype],[data-flt],[data-logbb],[data-betres],[data-betdel],[data-newssec],[data-injonly],[data-newsteam],[data-lg],[data-mk],[data-close],[data-loadparlay],#overlay,#slipbar,#liveBtn,#setBtn,#saveSet,#dropLive,#clearSlip,#buildBtn,#logSlip,#addBet,#saveBet,#betExport');
     if (!el) return;
     if (el.dataset.add) { e.stopPropagation(); toggleSlip(el.dataset.add); return; }
     if (el.dataset.open) { openDetail(el.dataset.open); return; }
@@ -1212,6 +1313,9 @@
     if (el.dataset.tab) { e.preventDefault(); window.scrollTo({ top: 0 }); S.tab = el.dataset.tab; store.set('tab', S.tab); S.market = 'ALL'; render(); return; }
     if (el.dataset.lg) { S.lg = el.dataset.lg; S.market = 'ALL'; S.team = 'ALL'; render(); return; }
     if (el.dataset.mk) { S.market = el.dataset.mk; render(); return; }
+    if (el.dataset.logbb) { openLogBet({ legs: el.dataset.logbb.split(',').map(id => byId[id]).filter(Boolean), dec: +el.dataset.logdec, boost: S.bb.boost, source: 'edge', label: 'Boost Builder SGP' }); return; }
+    if (el.dataset.betres) { const [id, r] = el.dataset.betres.split('|'), b = S.bets.find(x => x.id === id); if (b) { if (r === 'auto') { b.manual = b.legs.some(l => l.custom); b.result = 'pending'; } else { b.result = r; b.manual = true; } saveBets(); render(); if (r === 'auto') gradeMyBets(); } return; }
+    if (el.dataset.betdel) { if (confirm('Delete this bet from My Bets?')) { S.bets = S.bets.filter(x => x.id !== el.dataset.betdel); saveBets(); render(); } return; }
     if (el.dataset.flt) { const k = el.dataset.flt; S[k] = !S[k]; store.set(k, S[k]); S.shown = 120; render(); return; }
     if (el.dataset.newssec) { S.newsSec = el.dataset.newssec; store.set('newsSec', S.newsSec); render(); return; }
     if (el.dataset.injonly) { S.injOnly = el.dataset.injonly === '1'; render(); return; }
@@ -1226,6 +1330,10 @@
       case 'slipbar': openSlip(); break;
       case 'liveBtn': liveRefresh(); break;
       case 'setBtn': openSettings(); break;
+      case 'logSlip': { const ls = slipLegs(); if (ls.length) openLogBet({ legs: ls, dec: E.parlayStats(ls, S.kfrac).dec, source: 'edge' }); break; }
+      case 'addBet': openLogBet({}); break;
+      case 'saveBet': saveLoggedBet(); break;
+      case 'betExport': { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'edge-lab', bets: S.bets }, null, 1)], { type: 'application/json' })); a.download = `edge-lab-my-bets-${betDay(Date.now())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); break; }
       case 'clearSlip': S.slip = []; store.set('slip', []); render(); openSlip(); break;
       case 'dropLive': store.set('liveCard', null); try { localStorage.removeItem('edge.liveCard'); } catch (err) {} card = window.EDGE_CARD; index(); render(); closeAll(); break;
       case 'saveSet':
@@ -1257,6 +1365,12 @@
       S.bb[k] = k === 'game' ? v : +v || 0; store.set('bb', S.bb); render(); return;
     }
     if (e.target.dataset?.bbp != null) { const n = parseInt(String(e.target.value).replace(/[^\d+-]/g, ''), 10); if (Math.abs(n) >= 100) S.bbPrice[e.target.dataset.bbp] = n; else delete S.bbPrice[e.target.dataset.bbp]; render(); return; }
+    if (e.target.id === 'betImport' && e.target.files?.[0]) {
+      e.target.files[0].text().then(t => { try { const j = JSON.parse(t), list = Array.isArray(j) ? j : j.bets || []; const have = new Set(S.bets.map(b => b.id)); let n = 0;
+        for (const b of list) if (b && b.id && Array.isArray(b.legs) && b.dec && !have.has(b.id)) { S.bets.push(b); n++; }
+        saveBets(); render(); alert(`Imported ${n} bet${n === 1 ? '' : 's'}.`); } catch (err) { alert('That file is not an Edge Lab bets export.'); } });
+      return;
+    }
     if (e.target.id === 'ladStart') { S.ladStart = Math.max(1, +e.target.value || 10); store.set('ladStart', S.ladStart); render(); }
     if (e.target.id === 'fDay') { S.day = e.target.value; S.time = 'ALL'; S.shown = 120; render(); }
     if (e.target.id === 'fTime') { S.time = e.target.value; S.shown = 120; render(); }

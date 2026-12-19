@@ -29,6 +29,7 @@ Daily +EV sports picks, **player props** and parlays. Every price is checked aga
 - **✅ Sources agree**: every bet shows how many independent sources back it: 📈 books (a book pays more than fair), 🎰 Kalshi traders, 🧮 ESPN's model, 🔥 recent form, 🧠 matchup, 📣 experts. You can sort by it.
 - **📣 Expert picks**: each morning the helper session searches the big betting sites (Covers, FTN, Action Network, VSiN, BettingPros, SportsLine, RotoWire, FanDuel Research…) for today's best bets and saves them to `data/experts.js` with a link to each source (`scripts/today-games.js` lists the games; `scripts/save-experts.js` checks and saves the picks). The site matches them to the board, so a bet several experts back shows 📣.
 - **☀️ Morning brief** (Top Picks): today's expert-pick count, starters who are out (with the best injury play), and the latest injury headlines.
+- **📒 My Bets**: log the slips you actually place: from the 🧾 slip, from any 🚀 Boost Builder slip, or typed in (for example from another chat). Legs picked from the board grade themselves from ESPN box scores in the browser (no credits). Typed-in legs get a ✅ / ❌ / ➖ from you. It handles profit boosts and bonus bets, shows profit, ROI and W-L overall and by source (📊 Edge Lab, 💬 other chat, 🧠 your own picks), and draws a running-profit chart. Bets are saved in your browser; Export / Import moves them to another device.
 - **📋 bet365 sheet**: The Odds API doesn't carry bet365, so the card ships fair odds for every line and prop. You type in bet365's price and the app computes your edge.
 
 ## Files
