@@ -16,7 +16,7 @@
     key: store.get('key', ''), budget: store.get('budget2', 8), allBooks: store.get('allBooks', false), region: store.get('region', store.get('allBooks', false) ? 'all' : 'ca'),
     unit: store.get('unit', 0), day: 'ALL', time: 'ALL', team: 'ALL', glType: store.get('glType', 'ALL'),
     myBook: store.get('myBook', 'bet365'), section: store.get('section', 'props'), allPlayers: store.get('allPlayers', false), ladStart: store.get('ladStart', 10), noUnders: store.get('noUnders', false), propsOnly: store.get('propsOnly', false),
-    bb: store.get('bb', { game: '', boost: 50, minAm: 100, legs: 3, maxLeg: -500 }), bbPrice: {}, bets: store.get('bets', []), newsSec: store.get('newsSec', 'plays'), injOnly: false, bestOnly: store.get('bestOnly', false), prices: store.get('prices', {}), type: 'ALL', shown: 120,
+    bb: store.get('bb', { game: '', boost: 50, minAm: 100, legs: 3, maxLeg: -500 }), bbPrice: {}, bets: store.get('bets', []), bbBan: [], injLive: {}, newsSec: store.get('newsSec', 'plays'), injOnly: false, bestOnly: store.get('bestOnly', false), prices: store.get('prices', {}), type: 'ALL', shown: 120,
   };
   // "My sportsbook": any book you type prices in from (bet365 and the Canadian books The Odds API doesn't carry),
   // or 'best' = the best pulled price in your region (US / Canada / all)
@@ -308,7 +308,9 @@
     const best = sortItems(filtered(all).filter(x => (x.vibe?.score || 0) >= 0)).sort((a, b) =>
       (b.ev + (b.vibe?.score || 0) * 0.012) - (a.ev + (a.vibe?.score || 0) * 0.012)).slice(0, 12);
     const fades = filtered(all).filter(x => x.vibe?.score <= -2).sort((a, b) => b.ev - a.ev).slice(0, 3);
-    return `${liveBanner()}${morningBrief()}${heroHTML()}${recordStrip()}
+    if (S.bets.some(b => b.result === 'pending')) checkLiveInjuries(openLegs());
+    const al = betAlerts();
+    return `${liveBanner()}${al.length ? `<div class="warnbox">⏰ <b>Heads up:</b> ${al.map(a => a.legs.map(l => `${esc(l.player)} is ${esc(String(injuryOf(l).status).toLowerCase())}`).join(', ')).join(' · ')} on ${al.length} of your open bets. <a href="#" data-tab="mybets">Check My Bets →</a></div>` : ''}${morningBrief()}${heroHTML()}${recordStrip()}
       <div class="sec"><h2>Best bets on the board</h2><span>edge + matchup backing, sus lines removed</span></div>
       ${best.length ? `<div class="grid">${best.map((x, i) => pickCard_(x, i < 3)).join('')}</div>` : empty('No +EV picks match these filters.')}
       ${card.parlays?.length ? `<div class="sec"><h2>Today's parlays</h2><span>auto-built, one leg per game</span></div><div class="pgrid">${card.parlays.map((p, i) => parlayCard(p, i === 1)).join('')}</div>` : ''}
@@ -438,6 +440,38 @@
         <div class="muted" style="font-size:12px">${pct(chance, chance < 0.1 ? 1 : 0)} to get here · ${n} win${n > 1 ? 's' : ''} in a row</div></div>`;
     }).join('')}</div>`;
   }
+  // ---------- ⏰ injury check: card injury report + a live ESPN check for games starting soon ----------
+  const OUTISH = st => /^(out|doubtful|injured reserve|suspen)/i.test(st || ''), QUEST = st => /questionable|day-to-day|game-time/i.test(st || '');
+  function injuryOf(l) {
+    if (!l?.player) return null;
+    const nm = E.normName(l.player), lists = [];
+    const g = card.games?.[l.eventId] || window.EDGE_CARD?.games?.[l.eventId];
+    if (g) lists.push(...(g.home?.injuries || []), ...(g.away?.injuries || []));
+    if (S.injLive[l.eventId]) lists.unshift(...S.injLive[l.eventId]);
+    const hit = lists.find(p => p?.name && E.normName(p.name) === nm);
+    return hit && (OUTISH(hit.status) || QUEST(hit.status)) ? { status: hit.status, out: OUTISH(hit.status), why: hit.type || '' } : null;
+  }
+  let injAt = 0;
+  async function checkLiveInjuries(legs) {
+    if (Date.now() - injAt < 10 * 6e4) return; injAt = Date.now();
+    const now = Date.now(), ids = [...new Set(legs.filter(l => l.player && l.start && new Date(l.start) > now - 36e5 && new Date(l.start) - now < 12 * 36e5).map(l => l.eventId))];
+    let changed = false;
+    await Promise.all(ids.map(async id => {
+      const g = card.games?.[id] || window.EDGE_CARD?.games?.[id], S2 = g && E.SPORTS[g.sport];
+      if (!g?.espnId || !S2?.espn) return;
+      try {
+        const sum = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${S2.espn}/summary?event=${g.espnId}`).then(r => r.json());
+        S.injLive[id] = (sum.injuries || []).flatMap(t => t.injuries || []).map(p => ({ name: p.athlete?.displayName, status: p.status || '', type: p.details?.type || '' }));
+        changed = true;
+      } catch (e) {}
+    }));
+    if (changed && (S.tab === 'mybets' || S.tab === 'boost' || S.tab === 'top')) render();
+  }
+  const openLegs = () => S.bets.filter(b => b.result === 'pending').flatMap(b => b.legs.filter(l => !l.custom && (!l.result || l.result === 'pending')));
+  function betAlerts() {
+    const bad = S.bets.filter(b => b.result === 'pending').map(b => ({ b, legs: b.legs.filter(l => !l.custom && new Date(l.start) > Date.now() && injuryOf(l)) })).filter(x => x.legs.length);
+    return bad;
+  }
   // ---------- 🚀 Boost Builder: the best same-game parlay for a profit boost, under your book's rules ----------
   // Legs come from one game. Price per leg = the sportsbook price we pulled, or (no book price) the fair price minus a
   // typical 5% margin. Books trim same-game parlays, so the estimate takes ~7-10% off the multiplied price. Type the real
@@ -458,12 +492,16 @@
   function bbPool(items) {
     const maxP = 1 / (1 + 100 / Math.abs(S.bb.maxLeg || 500)); // a -500 leg = 83%
     return items.filter(x => x.fairP >= 0.2 && x.fairP <= maxP && !isSus(x) && (!S.noUnders || !isUnder(x)) && (!S.propsOnly || x.type === 'prop')
+      && !S.bbBan.includes(x.id) && !(x.player && injuryOf(x)?.out)
       && !(x.type === 'line' && x.alt && x.market !== 'team_totals'));
   }
   const legDec = x => x.dec || 0.95 / x.fairP;
   function bbCombos(items) {
-    const pool = bbPool(items).map(x => ({ x, s: sources(x) })).sort((a, b) => (b.s.agree - b.s.against) - (a.s.agree - a.s.against) || b.x.fairP - a.x.fairP).slice(0, 22).map(o => o.x);
     const N = +S.bb.legs || 3, minDec = 1 + (S.bb.minAm >= 100 ? S.bb.minAm / 100 : 100 / Math.abs(S.bb.minAm || 100)), boost = (+S.bb.boost || 0) / 100, out = [];
+    // shortlist legs priced for the target: each leg needs to pay about (min price)^(1/legs), so a lotto pulls longer legs
+    const pTarget = Math.min(0.8, 0.95 / Math.pow(minDec / (N >= 4 ? 0.9 : 0.93), 1 / N));
+    const pool = bbPool(items).map(x => ({ x, s: sources(x) })).sort((a, b) => ((b.s.agree - b.s.against) - (a.s.agree - a.s.against)) * 0.08 - Math.abs(b.x.fairP - pTarget) + Math.abs(a.x.fairP - pTarget) > 0 ? 1 : -1)
+      .slice(0, N >= 5 ? 18 : 22).map(o => o.x);
     const clash = (a, b) => (a.player && a.player === b.player && a.market === b.market)
       || (a.type === 'line' && b.type === 'line' && a.market === b.market)
       || (a.type === 'line' && b.type === 'line' && ['h2h', 'spreads'].includes(a.market) && ['h2h', 'spreads'].includes(b.market));
@@ -487,9 +525,9 @@
     const key = c => c.legs.map(l => l.id).sort().join('|'), seen = new Set(), pick = (arr, f) => { const c = [...arr].sort(f).find(c => !seen.has(key(c))); if (c) seen.add(key(c)); return c; };
     const ok = out.filter(c => c.against <= 1);
     return [
-      ['💎 Best value', 'highest boosted edge with real backing', pick(ok.filter(c => c.P >= 0.12), (a, b) => (b.ev + b.agree * 0.02) - (a.ev + a.agree * 0.02))],
+      ['💎 Best value', 'highest boosted edge with real backing', pick(ok.filter(c => c.P >= Math.min(0.12, 0.5 / minDec)), (a, b) => (b.ev + b.agree * 0.02) - (a.ev + a.agree * 0.02))],
       ['🔒 Most likely to hit', 'highest chance that still clears your minimum price', pick(ok, (a, b) => b.P - a.P)],
-      ['🔥 Bigger payout', 'more juice, still positive after the boost', pick(ok.filter(c => c.ev > 0 && c.D >= 4), (a, b) => b.D * b.P - a.D * a.P)],
+      ['🔥 Bigger payout', 'more juice, still positive after the boost', pick(ok.filter(c => c.ev > 0 && c.D >= Math.max(4, minDec * 1.6)), (a, b) => b.D * b.P - a.D * a.P)],
     ].filter(r => r[2]);
   }
   function viewBoost() {
@@ -499,21 +537,24 @@
     const am = d => toAm(d), boostTxt = `${S.bb.boost}%`;
     const head = `<div class="sec"><h2>🚀 Boost Builder</h2><span>one game · ${S.bb.legs}+ legs · total ${S.bb.minAm >= 0 ? '+' : ''}${S.bb.minAm} or longer · every leg ${S.bb.maxLeg} or longer · never spread + ML together</span></div>
       <div class="howto">🚀 <b>Why boosts matter:</b> a same-game parlay usually has a big house cut, but a <b>${boostTxt} profit boost</b> can flip it into a +EV bet. Pick the game, set your boost, and it builds the strongest slip by <b>true chance × boosted payout</b>, using legs that the most sources back. Prices are estimates until you type your book's real SGP price.</div>
+      <div class="seg small">${[['normal', '🎯 Normal', 100, 3], ['lotto', '🎰 Lotto', 1000, 4], ['moon', '💀 Moonshot', 2500, 5]].map(([k, l, m, n]) => `<button class="${+S.bb.minAm === m && +S.bb.legs === n ? 'on' : ''}" data-bbpreset="${m}|${n}">${l} · +${m} · ${n} legs</button>`).join('')}</div>
+      ${S.bbBan.length ? `<div class="howto" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">🔁 Swapped out: ${S.bbBan.map(id => esc((byId[id] && titleOf(byId[id]).n + ' ' + titleOf(byId[id]).p) || 'a leg')).join(', ')} <button class="btn small" data-bbban="__reset">Reset</button></div>` : ''}
       <div class="bbctl">
         <label>Game <select id="bbGame">${games.map(x => `<option value="${esc(x.k)}" ${x.k === S.bb.game ? 'selected' : ''}>${esc(x.emoji || '')} ${esc(x.game)} · ${esc(fmtTime(x.start))} · ${x.legs} legs</option>`).join('')}</select></label>
         <label>Boost % <input id="bbBoost" type="number" min="0" step="5" value="${esc(S.bb.boost)}"></label>
         <label>Min total odds <input id="bbMin" type="number" step="25" value="${esc(S.bb.minAm)}"></label>
-        <label>Legs <select id="bbLegs">${[3, 4].map(n => `<option ${+S.bb.legs === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Legs <select id="bbLegs">${[3, 4, 5].map(n => `<option ${+S.bb.legs === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Shortest leg <select id="bbMax">${[-300, -400, -500, -700].map(n => `<option value="${n}" ${+S.bb.maxLeg === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>`;
     if (!g) return head + empty('No game today has 3+ legs that fit these rules. Try another sport, or switch off ⬆️ No unders / 🎯 Props only.');
+    checkLiveInjuries(g.items.filter(x => x.player));
     const rows = bbCombos(g.items);
     if (!rows.length) return head + empty('Nothing in this game clears your minimum price with these rules. Try 4 legs or a lower minimum.');
     return head + `<div class="pgrid">${rows.map(([name, blurb, c], i) => {
       const k = c.legs.map(l => l.id).sort().join('|'), typed = S.bbPrice[k], D = typed ? E.toDec(typed) : c.D, B = 1 + (D - 1) * (1 + S.bb.boost / 100), ev = c.P * B - 1;
       return `<div class="parlay ${i === 0 ? 'feat' : ''}"><h3>${name} <span class="odds">${am(D)}</span></h3>
         <div class="blurb">${blurb} · <b style="color:var(--edge)">${am(B)} with the ${S.bb.boost}% boost</b></div>
-        ${c.legs.map(l => `<div class="pleg" data-open="${esc(l.id)}" style="cursor:pointer">${avatar(l)}<div class="t"><b>${esc(titleOf(l).n)}</b><span class="muted">${esc(titleOf(l).p)} · ${pct(l.fairP, 0)} true ${srcChip(l)}</span></div><b>${l.dec ? toAm(l.dec) : '~' + toAm(legDec(l))}</b></div>`).join('')}
+        ${c.legs.map(l => { const inj = injuryOf(l); return `<div class="pleg" data-open="${esc(l.id)}" style="cursor:pointer">${avatar(l)}<div class="t"><b>${esc(titleOf(l).n)}</b><span class="muted">${esc(titleOf(l).p)} · ${pct(l.fairP, 0)} true ${srcChip(l)}${inj ? ` <span class="injwarn">⚠️ ${esc(inj.status)}</span>` : ''}</span></div><b>${l.dec ? toAm(l.dec) : '~' + toAm(legDec(l))}</b><button class="swap" data-bbban="${esc(l.id)}" title="Don't like this leg? Swap it for the next best">🔁</button></div>`; }).join('')}
         <div class="pstats"><div><small>Hit chance</small><b>${pct(c.P, 0)}</b></div><div><small>Boosted EV</small><b style="color:${ev >= 0 ? 'var(--edge)' : 'var(--bad)'}">${signPct(ev)}</b></div><div><small>Sources</small><b>${c.agree}✅ ${c.against ? c.against + '❌' : ''}</b></div><div><small>$10 pays</small><b>$${(10 * B).toFixed(0)}</b></div></div>
         <label class="bbprice">Your book's SGP price <input data-bbp="${esc(k)}" inputmode="numeric" placeholder="${typed ? '' : 'e.g. +' + Math.round((D - 1) * 100)}" value="${typed ? (typed > 0 ? '+' : '') + typed : ''}"></label>
         ${c.est && !typed ? '<p class="note" style="margin:4px 0 0">Price is an estimate (some legs only have Kalshi / fair prices). Type the real price for the exact edge.</p>' : ''}
@@ -573,7 +614,8 @@
   }
   const money = v => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
   function viewMyBets() {
-    gradeMyBets();
+    gradeMyBets(); checkLiveInjuries(openLegs());
+    const alerts = betAlerts();
     const all = S.bets, tot = betStats(all);
     const tile = (k, l) => { const st = betStats(all.filter(b => b.source === k)); return st.n ? `<div class="kpi"><div class="l">${l}</div><div class="v" style="color:${st.profit >= 0 ? 'var(--edge)' : 'var(--bad)'}">${st.done ? money(st.profit) : '—'}</div>
       <div class="s">${st.W}-${st.L}${st.P ? '-' + st.P : ''} · ROI ${st.roi == null ? '—' : signPct(st.roi)} · ${st.open} open</div></div>` : ''; };
@@ -581,6 +623,7 @@
     const res = r => `<span class="res ${esc(r)}">${r === 'won' ? '✅ Won' : r === 'lost' ? '❌ Lost' : r === 'push' ? '➖ Push' : r === 'void' ? '⚪ Void' : '⏳ Pending'}</span>`;
     return `<div class="sec"><h2>📒 My Bets</h2><span>every slip you actually place · auto-graded from box scores · real ROI</span></div>
       <div class="howto">📒 Log a bet from your <b>🧾 slip</b>, from any <b>🚀 Boost Builder</b> slip, or type one in (like the ones from your other chat). Board legs grade themselves; typed legs get a ✅ / ❌ from you. <b>Saved in this browser</b>: use Export to back up or move to another device.</div>
+      ${alerts.length ? `<div class="warnbox">⏰ <b>Pre-game check:</b> ${alerts.length} open bet${alerts.length > 1 ? 's have' : ' has'} a player on the injury report: ${alerts.map(a => a.legs.map(l => `${esc(l.player)} (${esc(injuryOf(l).status)})`).join(', ')).join(' · ')}. If he's ruled out, most books void that leg; check your slip.</div>` : ''}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn primary" id="addBet">+ Add a bet</button><button class="btn" id="betExport">⬇️ Export</button><label class="btn" style="cursor:pointer">⬆️ Import<input id="betImport" type="file" accept="application/json" hidden></label></div>
       ${all.length ? `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
         <div class="kpi"><div class="l">Total profit</div><div class="v" style="color:${tot.profit >= 0 ? 'var(--edge)' : 'var(--bad)'}">${money(tot.profit)}</div><div class="s">ROI ${tot.roi == null ? '—' : signPct(tot.roi)} on ${money(tot.staked)} staked</div></div>
@@ -590,7 +633,7 @@
         <div class="betlist">${rows.map(b => { const m = betMoney(b); return `<div class="betrow ${esc(b.result)}">
           <div class="bhead"><span class="tag">${esc(SRC[b.source] || b.source)}</span><span class="muted">${esc(new Date(b.at).toLocaleDateString([], { month: 'short', day: 'numeric' }))}</span>${b.boost ? `<span class="tag">🚀 +${b.boost}%</span>` : ''}${b.bonus ? '<span class="tag">🎁 bonus bet</span>' : ''}<span class="spacer"></span>${res(b.result)}</div>
           ${b.label ? `<b>${esc(b.label)}</b>` : ''}
-          <ul>${(b.legs || []).map(l => `<li>${l.custom && b.result !== 'pending' ? (b.result === 'won' ? '✅' : b.result === 'lost' ? '❌' : '➖') : l.result === 'won' ? '✅' : l.result === 'lost' ? '❌' : l.result === 'push' || l.result === 'void' ? '➖' : '⏳'} ${esc(l.pick)}${l.actual ? ` <span class="muted">(${esc(l.actual)})</span>` : ''}${l.custom ? ' <span class="muted" title="typed in: mark it yourself">✍️</span>' : ''}</li>`).join('')}</ul>
+          <ul>${(b.legs || []).map(l => `<li>${l.custom && b.result !== 'pending' ? (b.result === 'won' ? '✅' : b.result === 'lost' ? '❌' : '➖') : l.result === 'won' ? '✅' : l.result === 'lost' ? '❌' : l.result === 'push' || l.result === 'void' ? '➖' : '⏳'} ${esc(l.pick)}${l.actual ? ` <span class="muted">(${esc(l.actual)})</span>` : ''}${l.custom ? ' <span class="muted" title="typed in: mark it yourself">✍️</span>' : ''}${!l.custom && b.result === 'pending' && new Date(l.start) > Date.now() && injuryOf(l) ? ` <span class="injwarn">⚠️ ${esc(injuryOf(l).status)}</span>` : ''}</li>`).join('')}</ul>
           <div class="bfoot"><span>${toAm(b.dec)} · ${money(b.stake)}${m.profit != null ? ` → <b style="color:${m.profit >= 0 ? 'var(--edge)' : 'var(--bad)'}">${m.profit >= 0 ? '+' : ''}${money(m.profit)}</b>` : ` · to win ${money(m.toWin)}`}</span><span class="spacer"></span>
             <button class="btn small" data-betres="${esc(b.id)}|won">✅</button><button class="btn small" data-betres="${esc(b.id)}|lost">❌</button><button class="btn small" data-betres="${esc(b.id)}|push">➖</button>${b.manual ? `<button class="btn small" data-betres="${esc(b.id)}|auto" title="Back to auto-grading">🔄</button>` : ''}<button class="btn small" data-betdel="${esc(b.id)}" title="Delete">🗑</button></div></div>`; }).join('')}</div>`
       : empty('No bets logged yet. Tap 📒 Log bet on your slip or a Boost Builder slip, or + Add a bet to type one in.')}`;
@@ -1305,7 +1348,7 @@
     if (e.target.closest('input.pin')) return;
     if (e.target.id === 'moreBtn') { S.shown += 150; render(); return; }
     if (e.target.id === 'liveNow') { refreshLive(true); return; }
-    const el = e.target.closest('[data-add],[data-open],[data-tab],[data-section],[data-allp],[data-best],[data-gltype],[data-flt],[data-logbb],[data-betres],[data-betdel],[data-newssec],[data-injonly],[data-newsteam],[data-lg],[data-mk],[data-close],[data-loadparlay],#overlay,#slipbar,#liveBtn,#setBtn,#saveSet,#dropLive,#clearSlip,#buildBtn,#logSlip,#addBet,#saveBet,#betExport');
+    const el = e.target.closest('[data-add],[data-open],[data-tab],[data-section],[data-allp],[data-best],[data-gltype],[data-flt],[data-bbban],[data-bbpreset],[data-logbb],[data-betres],[data-betdel],[data-newssec],[data-injonly],[data-newsteam],[data-lg],[data-mk],[data-close],[data-loadparlay],#overlay,#slipbar,#liveBtn,#setBtn,#saveSet,#dropLive,#clearSlip,#buildBtn,#logSlip,#addBet,#saveBet,#betExport');
     if (!el) return;
     if (el.dataset.add) { e.stopPropagation(); toggleSlip(el.dataset.add); return; }
     if (el.dataset.open) { openDetail(el.dataset.open); return; }
@@ -1316,6 +1359,8 @@
     if (el.dataset.logbb) { openLogBet({ legs: el.dataset.logbb.split(',').map(id => byId[id]).filter(Boolean), dec: +el.dataset.logdec, boost: S.bb.boost, source: 'edge', label: 'Boost Builder SGP' }); return; }
     if (el.dataset.betres) { const [id, r] = el.dataset.betres.split('|'), b = S.bets.find(x => x.id === id); if (b) { if (r === 'auto') { b.manual = b.legs.some(l => l.custom); b.result = 'pending'; } else { b.result = r; b.manual = true; } saveBets(); render(); if (r === 'auto') gradeMyBets(); } return; }
     if (el.dataset.betdel) { if (confirm('Delete this bet from My Bets?')) { S.bets = S.bets.filter(x => x.id !== el.dataset.betdel); saveBets(); render(); } return; }
+    if (el.dataset.bbban) { if (el.dataset.bbban === '__reset') S.bbBan = []; else S.bbBan.push(el.dataset.bbban); render(); return; }
+    if (el.dataset.bbpreset) { const [m, n] = el.dataset.bbpreset.split('|'); S.bb.minAm = +m; S.bb.legs = +n; store.set('bb', S.bb); render(); return; }
     if (el.dataset.flt) { const k = el.dataset.flt; S[k] = !S[k]; store.set(k, S[k]); S.shown = 120; render(); return; }
     if (el.dataset.newssec) { S.newsSec = el.dataset.newssec; store.set('newsSec', S.newsSec); render(); return; }
     if (el.dataset.injonly) { S.injOnly = el.dataset.injonly === '1'; render(); return; }
@@ -1362,7 +1407,7 @@
     if (e.target.id === 'type') { S.type = e.target.value; S.shown = 120; render(); }
     if (['bbGame', 'bbBoost', 'bbMin', 'bbLegs', 'bbMax'].includes(e.target.id)) {
       const v = e.target.value, k = { bbGame: 'game', bbBoost: 'boost', bbMin: 'minAm', bbLegs: 'legs', bbMax: 'maxLeg' }[e.target.id];
-      S.bb[k] = k === 'game' ? v : +v || 0; store.set('bb', S.bb); render(); return;
+      S.bb[k] = k === 'game' ? v : +v || 0; if (k === 'game') S.bbBan = []; store.set('bb', S.bb); render(); return;
     }
     if (e.target.dataset?.bbp != null) { const n = parseInt(String(e.target.value).replace(/[^\d+-]/g, ''), 10); if (Math.abs(n) >= 100) S.bbPrice[e.target.dataset.bbp] = n; else delete S.bbPrice[e.target.dataset.bbp]; render(); return; }
     if (e.target.id === 'betImport' && e.target.files?.[0]) {
