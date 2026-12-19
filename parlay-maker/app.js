@@ -74,17 +74,21 @@
       if (!x._orig) x._orig = { dec: x.dec, book: x.book, ev: x.ev };
       const am = S.prices[x.id];
       if (am) { x.dec = E.toDec(am); x.book = MYB(); x.ev = x.fairP * x.dec - 1; x.mine = true; }
+      else if (S.myBook === 'bet365' && b365Same(x)) { x.dec = x.b365.dec; x.book = 'bet365'; x.ev = x.fairP * x.dec - 1; x.mine = true; x.live365 = true; }
       else { Object.assign(x, x._orig); x.mine = false; }
     }
   }
   const targetAm = x => toAm((1 + EDGE_BUFFER) / x.fairP);
+  // bet365's own line (MoviOdds feed): same number as ours, or a different line shown for reference
+  const b365Same = x => x?.b365?.dec > 1 && (x.b365.point == null || x.b365.point === x.point);
+  const b365Txt = x => !x?.b365?.dec ? '' : b365Same(x) ? `bet365 now <b>${toAm(x.b365.dec)}</b>` : `bet365 has <b>${x.market === 'totals' ? (/^over/i.test(x.pick) ? 'O ' : 'U ') + x.b365.point : (x.b365.point > 0 ? '+' : '') + x.b365.point} ${toAm(x.b365.dec)}</b>`;
   function setPrice(id, raw) {
     const am = parseInt(String(raw).replace(/[^\d+-]/g, ''), 10);
     if (am && Math.abs(am) >= 100) S.prices[id] = am; else delete S.prices[id];
     store.set('prices', S.prices); applyPrices();
     render();
   }
-  const priceInput = x => `<input class="pin" inputmode="numeric" data-price="${esc(x.id)}" placeholder="${esc(MYB())} odds" value="${S.prices[x.id] ? (S.prices[x.id] > 0 ? '+' : '') + S.prices[x.id] : ''}">`;
+  const priceInput = x => `<input class="pin" inputmode="numeric" data-price="${esc(x.id)}" placeholder="${S.myBook === 'bet365' && b365Same(x) ? 'bet365 ' + toAm(x.b365.dec) : esc(MYB()) + ' odds'}" value="${S.prices[x.id] ? (S.prices[x.id] > 0 ? '+' : '') + S.prices[x.id] : ''}">`;
 
   // ---------- helpers ----------
   const fmtTime = iso => iso ? new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
@@ -157,7 +161,7 @@
         <div class="meter"><span>Book</span><div class="track"><i style="width:${100 / x.dec}%;background:var(--muted)"></i></div><b>${pct(1 / x.dec, 0)}</b></div>
       </div>
       ${hit ? `<div class="spark">${sparkSVG(hit, x.point)}<div><span class="hitrate">${hit.hits}/${hit.n}</span> ${x.side.toLowerCase()} last ${hit.n}<br>avg ${hit.avg.toFixed(1)} · line ${x.point}</div></div>` : ''}
-      ${B365() ? `<div class="b365"><span>🎯 ${esc(MYB())} target <b>${targetAm(x)}</b> or better</span>${priceInput(x)}</div>` : ''}
+      ${B365() ? `<div class="b365"><span>🎯 ${esc(MYB())} target <b>${targetAm(x)}</b> or better${S.myBook === 'bet365' && x.b365 ? ` · ${b365Txt(x)}` : ''}</span>${priceInput(x)}</div>` : ''}
       ${items.length ? `<ul class="why-mini">${items.map(i => `<li class="${i.tone}">${i.text}</li>`).join('')}</ul>` : ''}
       <div class="c-foot"><span class="edge ${x.ev < 0 ? 'neg' : ''}">${signPct(x.ev)} EV</span>${unitsChip(unitsFor(x))}${srcChip(x)}
         <span class="muted" style="font-size:12px">fair ${toAm(1 / x.fairP)}</span>${isSus(x) ? '<span class="sus">⚠ sus line</span>' : ''}
@@ -874,7 +878,7 @@
       <b>${esc(label)}</b>${expertsFor(x).length ? `<span class="gexp" title="${esc('Experts: ' + [...new Set(expertsFor(x).map(p => p.source))].join(', '))}">📣${expertsFor(x).length > 1 ? expertsFor(x).length : ''}</span>` : ''}
       <span class="ghit">${pct(x.fairP, 0)} to hit${vs != null && vs !== 0 ? ` · <span class="${vs >= 2 ? 'good' : vs <= -2 ? 'bad' : ''}">${vs > 0 ? '+' : ''}${vs}</span>` : ''}</span>
       <span class="gp">${x.dec ? toAm(x.dec) : toAm(1 / x.fairP)}</span>
-      <small>${B365() ? `<span class="wide">${x.dec ? `fair${x.espnLine ? '*' : ''} ${toAm(1 / x.fairP)} · ` : ''}</span>${esc(SB())} ≥ ${targetAm(x)}` : x.dec ? `fair${x.espnLine ? '*' : ''} ${toAm(1 / x.fairP)}` : 'fair'}</small>
+      <small>${B365() ? `<span class="wide">${x.dec ? `fair${x.espnLine ? '*' : ''} ${toAm(1 / x.fairP)} · ` : ''}</span>${esc(SB())} ≥ ${targetAm(x)}${S.myBook === 'bet365' && x.b365 && !b365Same(x) ? ` · <span title="bet365's own line">365: ${x.market === 'totals' ? x.b365.point : (x.b365.point > 0 ? '+' : '') + x.b365.point} ${toAm(x.b365.dec)}</span>` : ''}` : x.dec ? `fair${x.espnLine ? '*' : ''} ${toAm(1 / x.fairP)}` : 'fair'}</small>
       ${pos ? `<span class="edge">${signPct(x.ev)}</span>` : ''}
     </div>`;
   }

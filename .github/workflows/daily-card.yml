@@ -60,6 +60,7 @@ jobs:
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}   # optional, free at api-football.com
+          MOVIODDS_KEY: ${{ secrets.MOVIODDS_KEY }}           # optional: bet365 main lines (free key at moviodds.com)
           DAILY_BUDGET: ${{ inputs.budget || vars.DAILY_BUDGET || 'auto' }}
           # schedule + manual runs skip the paid rebuild if today's card exists (free refresh instead);
           # set the 'force' input on a manual run to rebuild anyway

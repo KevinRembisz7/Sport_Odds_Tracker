@@ -41,8 +41,8 @@
   // Books in our pull that are licensed in Canada (Ontario / AGCO): FanDuel, DraftKings, BetMGM, Caesars, BetRivers,
   // theScore Bet (the Odds API's 'espnbet' key) and Pinnacle. PROLINE+, NorthStar etc. aren't in the API:
   // those work like bet365 mode (fair odds + a target, you type the price).
-  const CA_BOOKS = /^(fanduel|draftkings|betmgm|williamhill_us|betrivers|espnbet|pinnacle)$/;
-  const US_BOOKS = /^(draftkings|fanduel|betmgm|williamhill_us|espnbet|betrivers|fanatics|ballybet|hardrockbet|betonlineag|bovada|mybookieag|lowvig|betus|betparx|fliff|rebet|betanysports)/;
+  const CA_BOOKS = /^(fanduel|draftkings|betmgm|williamhill_us|betrivers|espnbet|pinnacle|bet365)$/;
+  const US_BOOKS = /^(bet365|draftkings|fanduel|betmgm|williamhill_us|espnbet|betrivers|fanatics|ballybet|hardrockbet|betonlineag|bovada|mybookieag|lowvig|betus|betparx|fliff|rebet|betanysports)/;
   const STALE = 0.15;           // edges above this are almost always bad/stale lines
   const PROP_STALE = 0.20;
 
@@ -640,7 +640,7 @@
     if (left != null) B = Math.max(0, Math.min(B, left - (budget === 'auto' ? reserve : 0)));
     log(`credits left ${left}, ${daysLeft} days left, reserve ${reserve} → ~${perDay.toFixed(1)}/day pace, today x${DAY_WEIGHT[dow]} → budget ${B}`);
 
-    const fairML = {}, events = {}, card = { generatedAt: now.toISOString(), budget: B, sports: [], games: {}, fairML };
+    const fairML = {}, events = {}, card = { generatedAt: now.toISOString(), budget: B, sports: [], games: {}, fairML, books };
     card.creditPlan = { left, daysLeft, reserve, perDay: +perDay.toFixed(1), today: B };
 
     // Free schedule check (the /events endpoint costs 0 credits): only buy odds for sports with games soon.
@@ -746,7 +746,7 @@
 
     card.lines = lines; card.props = props;
     card.credits = { left, used };
-    await analyzeCard(card, get, log, { apiFootballKey: opts.apiFootballKey });
+    await analyzeCard(card, get, log, { apiFootballKey: opts.apiFootballKey, moviKey: opts.moviKey });
     log(`done: ${lines.length} +EV lines, ${props.length} +EV props, ${used} credits used, ${left} left`);
     return card;
   }
@@ -797,7 +797,7 @@
 
   // ESPN matchup + player analysis and prebuilt parlays. Free (no odds credits), so it can be re-run on a saved card.
   const BOARD_KEEP = ['id', 'type', 'eventId', 'sport', 'lg', 'emoji', 'game', 'home', 'away', 'team', 'market', 'point', 'pick',
-    'player', 'side', 'statLabel', 'fairP', 'src', 'start', 'alt', 'oneSided', 'dec', 'book', 'ev', 'caDec', 'caBook', 'usDec', 'usBook'];
+    'player', 'side', 'statLabel', 'fairP', 'src', 'start', 'alt', 'oneSided', 'dec', 'book', 'ev', 'caDec', 'caBook', 'usDec', 'usBook', 'b365'];
 
   // Evening top-up: the morning build spends the day's budget soonest-game-first, so late tips (10 PM ET NBA, West
   // Coast NHL) often end up with no sportsbook props. This buys props only for games starting in the next few hours
@@ -845,7 +845,7 @@
     card.props.sort((a, b) => b.ev - a.ev);
     card.credits = { left, used: (card.credits?.used || 0) + used };
     card.toppedUpAt = now.toISOString();
-    await analyzeCard(card, get, log, { apiFootballKey: opts.apiFootballKey });
+    await analyzeCard(card, get, log, { apiFootballKey: opts.apiFootballKey, moviKey: opts.moviKey });
     log(`top-up done: ${props.length} prop sides for ${new Set(props.map(p => p.eventId)).size} games, ${used} credits, ${left} left`);
     return { card, used, left, added: props.length };
   }
@@ -1029,6 +1029,70 @@
     return out;
   }
 
+  // ---------------- bet365 main lines (MoviOdds, free key: 5,000 requests a month, main lines only) ----------------
+  // One request per sport board. Matches our games by team words + kickoff, then adds bet365's moneyline / spread /
+  // total (and soccer's 3-way result) as another book: exact same line only, so it can win "best price" and show up
+  // as bet365's real number in bet365 mode. Every line also keeps b365 = bet365's own line for display.
+  const MOVI = { americanfootball_nfl: ['american_football', /^NFL$/], americanfootball_ncaaf: ['american_football', /NCAAF/], basketball_nba: ['basketball', /^NBA$/],
+    basketball_ncaab: ['basketball', /^NCAAB$/], icehockey_nhl: ['ice_hockey', /^NHL$/], baseball_mlb: ['baseball', /^MLB$/],
+    soccer_epl: ['soccer', /England Premier League/], soccer_uefa_champs_league: ['soccer', /Champions League/], soccer_uefa_europa_league: ['soccer', /Europa League/],
+    soccer_spain_la_liga: ['soccer', /Spain Primera|La ?Liga/], soccer_italy_serie_a: ['soccer', /Italy Serie A$/], soccer_germany_bundesliga: ['soccer', /Germany Bundesliga( I)?$/],
+    soccer_france_ligue_one: ['soccer', /France Ligue 1/], soccer_usa_mls: ['soccer', /USA MLS|Major League Soccer/], espn_facup: ['soccer', /England FA Cup/], espn_eflcup: ['soccer', /England EFL Cup|League Cup/] };
+  const teamWords = n => norm(n).split(' ').filter(w => w.length > 2 && !['the', 'fc', 'afc', 'cf', 'and', 'city', 'united', 'state', 'university'].includes(w));
+  const sameTeam = (a, b) => { const A = teamWords(a), B = teamWords(b); return A.length && B.length && (A[A.length - 1] === B[B.length - 1] || A.some(w => B.includes(w) && w.length > 4) || A[0] === B[0]); };
+  async function bet365Lines(card, get, key, log = () => {}, now = new Date()) {
+    if (!key) return 0;
+    const wanted = new Set(), rows = (card.board || []).filter(x => x.type === 'line' && !x.alt && MOVI[x.sport] && new Date(x.start) > now);
+    for (const x of rows) wanted.add(MOVI[x.sport][0]);
+    const boards = {};
+    for (const sp of wanted) {
+      try { const r = await get(`https://moviodds.com/odds?sport=${sp}`, { 'X-API-Key': key }); boards[sp] = r.json?.matches || []; }
+      catch (e) { log(`bet365 (MoviOdds) ${sp} failed: ${String(e.message).slice(0, 80)}`); }
+    }
+    const games = {}; // eventId -> movi match
+    for (const x of rows) {
+      if (x.eventId in games) continue;
+      const [sp, lg] = MOVI[x.sport];
+      games[x.eventId] = (boards[sp] || []).find(m => lg.test(m.league || '') && m.quotes?.length && Math.abs(new Date(m.kickoff_utc) - new Date(x.start)) < 4 * 36e5
+        && sameTeam(m.home, x.home) && sameTeam(m.away, x.away)) || null;
+    }
+    const lines = [...(card.lines || []), ...rows], seenL = new Set(card.lines.map(l => l.id));
+    let n = 0;
+    for (const x of lines) {
+      const m = games[x.eventId]; if (!m) continue;
+      const q = m.quotes, isHome = norm(x.team || '') && sameTeam(x.team, x.home) && !sameTeam(x.team, x.away);
+      const side = t => isHome ? sameTeam(t, m.home) : sameTeam(t, m.away);
+      let hit = null;
+      if (x.market === 'h2h') {
+        if (x.team === 'Draw') hit = q.find(z => /Full Time Result/.test(z.group_name) && /draw/i.test(z.side || z.label || ''));
+        else hit = q.find(z => (z.line === 'To Win' || /Full Time Result/.test(z.group_name)) && side(z.side || z.label || ''));
+        if (hit) x.b365 = { dec: +hit.odds_dec };
+      } else if (x.market === 'spreads') {
+        const z = q.find(z => z.line === 'Line' && side(z.side || ''));
+        if (z) { x.b365 = { dec: +z.odds_dec, point: +z.handicap }; if (+z.handicap === x.point) hit = z; }
+      } else if (x.market === 'totals') {
+        const over = /^over/i.test(x.pick || x.side || ''), z = q.find(z => (z.line === 'Total' || /Goals Over\/Under|Total Goals/i.test(z.group_name || '')) && (over ? /over/i : /under/i).test(z.side || z.label || ''));
+        if (z) { x.b365 = { dec: +z.odds_dec, point: +z.handicap }; if (+z.handicap === x.point) hit = z; }
+      }
+      if (!hit || !(+hit.odds_dec > 1.01)) continue;
+      const dec = +hit.odds_dec;
+      if (x.prices) { x.prices = x.prices.filter(p => p.key !== 'bet365'); x.prices.push({ key: 'bet365', title: 'bet365', dec }); }
+      else {
+        if (!x.dec || dec > x.dec) { x.dec = dec; x.book = 'bet365'; x.ev = x.fairP * dec - 1; }
+        if (!x.caDec || dec > x.caDec) { x.caDec = dec; x.caBook = 'bet365'; }
+        if (!x.usDec || dec > x.usDec) { x.usDec = dec; x.usBook = 'bet365'; }
+      }
+      n++;
+    }
+    applyBooks(card.lines || [], card.books ?? 'ca');
+    // keep the board's copy of each priced line in step
+    const byLine = Object.fromEntries((card.lines || []).map(l => [l.id, l]));
+    for (const x of rows) { const l = byLine[x.id]; if (l) Object.assign(x, { dec: l.dec, book: l.book, ev: l.ev, caDec: l.caDec, caBook: l.caBook, usDec: l.usDec, usBook: l.usBook, b365: l.b365 || x.b365 }); }
+    const matched = Object.values(games).filter(Boolean).length;
+    log(`bet365 (MoviOdds): ${matched} games matched, ${n} lines priced from ${Object.keys(boards).length} sport boards`);
+    return n;
+  }
+
   async function analyzeCard(card, get, log = () => {}, opts = {}) {
     const af = makeApiFootball(opts.apiFootballKey, get);
     // drop anything that has already started (matters when re-running on a saved card)
@@ -1041,6 +1105,7 @@
     const getJSON = url => cache[url] ||= get(url).then(r => r.json).catch(() => null);
     const espnLines = await espnBoardLines(card, getJSON, nowD).catch(() => []);
     card.board.push(...espnLines);
+    await bet365Lines(card, get, opts.moviKey, log, nowD).catch(e => log('bet365 lines failed: ' + e.message));
     card.board = card.board.filter(x => !x.kalshi);
     const kp = await kalshiProps(card, get, getJSON, nowD).catch(() => []);
     const have = new Set(card.board.filter(x => x.type === 'prop').map(x => `${x.market}|${normName(x.player)}|${x.point}`));
@@ -1846,7 +1911,7 @@
     legsFromEvents, propsFromEvent, oneSidedFromEvent, altsFromEvent, altPropsFromEvent, ladderModel, applyBooks, makeEspn, statVal, analyzeLine, analyzeProp, projection, isOut,
     parlayStats, buildParlays, parlayPool, buildCard, analyzeCard,
     pickOfDay, parlayOfDay, ladderOfDay, ladderState, LADDER_DAYS, gradeLeg, updateHistory, migrateDay, snap, parlayResult, liveStatus, closingFor, boxRows,
-    extraNotes, weatherFor, marketsFor, nhlGoalies, nflverse, nflSnaps, nflInjuries, nflSnapInjNotes, setNbaLogs, nbaLogNotes, makeApiFootball, apiFootballNotes, kalshiProps, kalshiNote, topUpProps, newsFor, lineupsFor, INJ_RX, injuryPlays };
+    extraNotes, weatherFor, marketsFor, nhlGoalies, nflverse, nflSnaps, nflInjuries, nflSnapInjNotes, setNbaLogs, nbaLogNotes, makeApiFootball, apiFootballNotes, kalshiProps, kalshiNote, topUpProps, bet365Lines, newsFor, lineupsFor, INJ_RX, injuryPlays };
   root.Engine = Engine;
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -48,7 +48,7 @@ const get = async (url, extraHeaders = {}) => {
   if (args.includes('--top-up')) {
     // props for late games that have none yet (a few credits), then the free re-analysis
     global.window = {}; delete require.cache[require.resolve(file)]; require(file);
-    const { card } = await Engine.topUpProps(window.EDGE_CARD, { get, key, log: m => console.log('·', m), apiFootballKey: process.env.API_FOOTBALL_KEY,
+    const { card } = await Engine.topUpProps(window.EDGE_CARD, { get, key, log: m => console.log('·', m), apiFootballKey: process.env.API_FOOTBALL_KEY, moviKey: process.env.MOVIODDS_KEY,
       budget: args.includes('--budget') ? opt('--budget', null) : undefined });
     await saveHistory(card); // first: it locks today's picks onto the card
     fs.writeFileSync(file, 'window.EDGE_CARD = ' + JSON.stringify(card) + ';\n');
@@ -57,13 +57,13 @@ const get = async (url, extraHeaders = {}) => {
   if (args.includes('--reanalyze')) {
     // re-run the free ESPN analysis on the saved card without spending odds credits
     global.window = {}; delete require.cache[require.resolve(file)]; require(file);
-    const card = await Engine.analyzeCard(window.EDGE_CARD, get, m => console.log('·', m), { apiFootballKey: process.env.API_FOOTBALL_KEY });
+    const card = await Engine.analyzeCard(window.EDGE_CARD, get, m => console.log('·', m), { apiFootballKey: process.env.API_FOOTBALL_KEY, moviKey: process.env.MOVIODDS_KEY });
     await saveHistory(card); // first: it locks today's picks onto the card
     fs.writeFileSync(file, 'window.EDGE_CARD = ' + JSON.stringify(card) + ';\n');
     return console.log('re-analyzed data/latest.js');
   }
   const card = await Engine.buildCard({
-    get, key, apiFootballKey: process.env.API_FOOTBALL_KEY,
+    get, key, apiFootballKey: process.env.API_FOOTBALL_KEY, moviKey: process.env.MOVIODDS_KEY,
     budget: opt('--budget', process.env.DAILY_BUDGET || 'auto'),
     books: args.includes('--all-books') ? 'all' : opt('--books', process.env.BOOKS_REGION || 'ca'), // Canadian books by default
     log: m => console.log('·', m),
