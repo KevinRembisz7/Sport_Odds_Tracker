@@ -426,7 +426,8 @@
 
   function statVal(row, market) {
     const def = PROP_STATS[market]; if (!def) return null;
-    if (def.sum) { let t = 0; for (const m of def.sum) { const v = statVal(row, m); if (v == null) return null; t += v; } return t; }
+    // a missing component (e.g. a WR with no rushing row) is a real 0 for a player who played — not a null that wipes the whole sum
+    if (def.sum) { let t = 0; for (const m of def.sum) t += statVal(row, m) ?? 0; return t; }
     for (const k of def.keys) {
       const raw = row[k]; if (raw == null || raw === '-') continue;
       const s = String(raw);
