@@ -1350,6 +1350,52 @@
       return by;
     })().catch(() => ({}));
   }
+  // nflverse snap counts + injury reports (same free GitHub release host as stats_player)
+  const csvSplit = ln => { const out = []; let cur = '', q = false; for (const ch of ln) { if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
+  function nflCsv(text) {
+    const lines = String(text || '').trim().split(/\r?\n/); if (lines.length < 2) return [];
+    const head = csvSplit(lines.shift());
+    return lines.map(ln => { const v = csvSplit(ln), o = {}; head.forEach((h, i) => o[h] = v[i]); return o; });
+  }
+  let snapsP = null, injP = null;
+  function nflSnaps(get) {
+    return snapsP ||= (async () => {
+      const now = new Date(), season = now.getUTCMonth() >= 7 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+      const r = await get(`https://github.com/nflverse/nflverse-data/releases/download/snap_counts/snap_counts_${season}.csv`);
+      const by = {};
+      for (const row of nflCsv(typeof r.json === 'string' ? r.json : '')) {
+        if (row.game_type && row.game_type !== 'REG') continue;
+        const k = normName(row.player); if (!k) continue;
+        (by[k] ||= []).push({ wk: +row.week || 0, pct: +row.offense_pct || 0, snaps: +row.offense_snaps || 0 });
+      }
+      for (const k in by) by[k].sort((a, b) => b.wk - a.wk);
+      return by;
+    })().catch(() => ({}));
+  }
+  function nflInjuries(get) {
+    return injP ||= (async () => {
+      const now = new Date(), season = now.getUTCMonth() >= 7 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+      const r = await get(`https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_${season}.csv`);
+      const by = {};
+      for (const row of nflCsv(typeof r.json === 'string' ? r.json : '')) {
+        const k = normName(row.full_name); if (!k) continue;
+        const w = +row.week || 0;
+        if (!by[k] || w > by[k].wk) by[k] = { wk: w, status: row.report_status || '', body: row.report_primary_injury || '' };
+      }
+      return by;
+    })().catch(() => ({}));
+  }
+  function nflSnapInjNotes(snaps, inj) {
+    const out = [];
+    const played = (snaps || []).filter(r => r.snaps > 0); // skip inactive/DNP weeks
+    if (played.length) {
+      const last = played.slice(0, 4), share = last.reduce((s, r) => s + r.pct, 0) / last.length;
+      out.push({ tone: share >= 0.6 ? 'g' : share <= 0.3 ? 'b' : 'n', text: `👟 Snap share <b>${pct(share, 0)}</b> last ${last.length} games` });
+    }
+    if (inj?.status) out.push({ tone: /out|doubtful/i.test(inj.status) ? 'b' : 'n', text: `🩹 Injury report (wk ${inj.wk}): <b>${inj.status}</b>${inj.body ? ' — ' + inj.body : ''}` });
+    return out;
+  }
+
   function nflverseNotes(rows, x) {
     if (!rows?.length) return [];
     const last = rows.slice(0, 4), avg = (a, f) => a.reduce((s2, r) => s2 + f(r), 0) / a.length;
@@ -1561,7 +1607,11 @@
     if (bd && (bd.kind === 'fb' || x.sport === 'baseball_mlb')) out.push(...weatherNotes(await weatherFor(bd, getJSON), x));
     if (x.type === 'line') out.push(...marketNotes(await marketsFor(x, getJSON), x, fairML?.[x.eventId]?.[x.team] ?? (x.market === 'h2h' ? x.fairP : null)));
     if (x.sport === 'icehockey_nhl') out.push(...goalieNotes(await nhlGoalies(x, bd, getJSON), x, bd));
-    if (x.sport === 'americanfootball_nfl' && x.type === 'prop') out.push(...nflverseNotes((await nflverse(get))[normName(x.player)], x));
+    if (x.sport === 'americanfootball_nfl' && x.type === 'prop') {
+      const k = normName(x.player);
+      out.push(...nflverseNotes((await nflverse(get))[k], x));
+      out.push(...nflSnapInjNotes((await nflSnaps(get))[k], (await nflInjuries(get))[k]));
+    }
     if (x.sport === 'baseball_mlb' && x.type === 'line') out.push(...await mlbProbables(x, getJSON));
     if (ctx.af) out.push(...await apiFootballNotes(x, ctx.af));
     out.push(...kalshiNote(x, ctx.kp));
@@ -1779,7 +1829,7 @@
     legsFromEvents, propsFromEvent, oneSidedFromEvent, altsFromEvent, altPropsFromEvent, ladderModel, applyBooks, makeEspn, statVal, analyzeLine, analyzeProp, projection, isOut,
     parlayStats, buildParlays, parlayPool, buildCard, analyzeCard,
     pickOfDay, parlayOfDay, ladderOfDay, ladderState, LADDER_DAYS, gradeLeg, updateHistory, migrateDay, snap, parlayResult, liveStatus, closingFor, boxRows,
-    extraNotes, weatherFor, marketsFor, nhlGoalies, nflverse, makeApiFootball, apiFootballNotes, kalshiProps, kalshiNote, topUpProps, newsFor, lineupsFor, INJ_RX, injuryPlays };
+    extraNotes, weatherFor, marketsFor, nhlGoalies, nflverse, nflSnaps, nflInjuries, nflSnapInjNotes, makeApiFootball, apiFootballNotes, kalshiProps, kalshiNote, topUpProps, newsFor, lineupsFor, INJ_RX, injuryPlays };
   root.Engine = Engine;
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
