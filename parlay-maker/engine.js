@@ -1039,7 +1039,10 @@
     soccer_spain_la_liga: ['soccer', /Spain Primera|La ?Liga/], soccer_italy_serie_a: ['soccer', /Italy Serie A$/], soccer_germany_bundesliga: ['soccer', /Germany Bundesliga( I)?$/],
     soccer_france_ligue_one: ['soccer', /France Ligue 1/], soccer_usa_mls: ['soccer', /USA MLS|Major League Soccer/], espn_facup: ['soccer', /England FA Cup/], espn_eflcup: ['soccer', /England EFL Cup|League Cup/] };
   const teamWords = n => norm(n).split(' ').filter(w => w.length > 2 && !['the', 'fc', 'afc', 'cf', 'and', 'city', 'united', 'state', 'university'].includes(w));
-  const sameTeam = (a, b) => { const A = teamWords(a), B = teamWords(b); return A.length && B.length && (A[A.length - 1] === B[B.length - 1] || A.some(w => B.includes(w) && w.length > 4) || A[0] === B[0]); };
+  // same team: same last word (nickname), or every word of the shorter name inside the longer one ("Brighton" in
+  // "Brighton & Hove Albion"). Never a shared city alone ("New York" Rangers vs Islanders).
+  const sameTeam = (a, b) => { const A = teamWords(a), B = teamWords(b); if (!A.length || !B.length) return false;
+    if (A[A.length - 1] === B[B.length - 1]) return true; const [S2, L2] = A.length <= B.length ? [A, B] : [B, A]; return S2.every(w => L2.includes(w)) && S2.join(' ') !== 'new york'; };
   async function bet365Lines(card, get, key, log = () => {}, now = new Date()) {
     if (!key) return 0;
     const wanted = new Set(), rows = (card.board || []).filter(x => x.type === 'line' && !x.alt && MOVI[x.sport] && new Date(x.start) > now);
@@ -1056,7 +1059,15 @@
       games[x.eventId] = (boards[sp] || []).find(m => lg.test(m.league || '') && m.quotes?.length && Math.abs(new Date(m.kickoff_utc) - new Date(x.start)) < 4 * 36e5
         && sameTeam(m.home, x.home) && sameTeam(m.away, x.away)) || null;
     }
-    const lines = [...(card.lines || []), ...rows], seenL = new Set(card.lines.map(l => l.id));
+    const lines = [...(card.lines || []), ...rows];
+    // start clean every run: undo the previous run's bet365 prices on board rows (they keep the pre-bet365 values)
+    for (const x of rows) {
+      if (x.prices) continue;
+      if (!x.pre365) x.pre365 = x.book === 'bet365' || x.caBook === 'bet365' || x.usBook === 'bet365' ? { dec: null, book: '', ev: null, caDec: 0, caBook: '', usDec: 0, usBook: '' }
+        : { dec: x.dec ?? null, book: x.book || '', ev: x.ev ?? null, caDec: x.caDec || 0, caBook: x.caBook || '', usDec: x.usDec || 0, usBook: x.usBook || '' };
+      Object.assign(x, x.pre365); delete x.b365;
+    }
+    for (const x of card.lines || []) delete x.b365;
     let n = 0;
     for (const x of lines) {
       const m = games[x.eventId]; if (!m) continue;
