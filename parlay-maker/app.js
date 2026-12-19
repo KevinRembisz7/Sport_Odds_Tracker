@@ -200,16 +200,21 @@
       const t = String(p.pick || '').toLowerCase();
       if (x.type === 'prop') {
         if (!nm || !p.player || E.normName(p.player) !== nm) return false;
+        if (p.sport && x.lg && E.norm(p.sport) !== E.norm(x.lg)) return false;
         const mk = MK.find(([a]) => a.test(x.market)); if (!mk || !mk[1].test(t + ' ' + (p.market || ''))) return false;
         const pu = /under|no td|not to/.test(t) || /under/i.test(p.side || '');
         if (pu !== under) return false;
         return p.line == null || x.point == null || Math.abs(+p.line - x.point) <= 1.5;
       }
+      // same game: at least one team word from the expert's game shows up in ours
+      const gw = E.norm(p.game || '').split(' ').filter(w => w.length > 3 && !['state', 'city', 'united'].includes(w));
+      if (gw.length && !gw.some(w => E.norm(x.game || '').includes(w))) return false;
+      if (p.sport && x.lg && E.norm(p.sport) !== E.norm(x.lg)) return false;
       const team = String(p.team || '').toLowerCase(), last = team.split(' ').pop();
       if (x.market === 'totals') return /total|over|under/.test(t + ' ' + (p.market || '')) && (/under/.test(t) === under) && E.norm(p.game || '').split(' ').some(w => w.length > 3 && E.norm(x.game).includes(w)) && (p.line == null || Math.abs(+p.line - x.point) <= 1.5);
-      if (!last || !E.norm(x.team || '').includes(E.norm(last))) return false;
+      if (!last || !E.norm(team).split(' ').every(w => E.norm(x.team || '').split(' ').includes(w))) return false;
       if (x.market === 'h2h') return /\bml\b|moneyline|to win|win\b/.test(t + ' ' + (p.market || '')) && !/[+-]\d/.test(String(p.line ?? '').replace(/^0$/, ''));
-      if (x.market === 'spreads') return /spread|[+-]\d/.test(t + ' ' + (p.market || '') + ' ' + (p.line ?? ''));
+      if (x.market === 'spreads') return /spread|[+-]\d/.test(t + ' ' + (p.market || '') + ' ' + (p.line ?? '')) && (p.line == null || x.point == null || Math.sign(+p.line) === Math.sign(x.point));
       return false;
     });
   }
@@ -722,7 +727,7 @@
     const vs = x.vibe?.score;
     return `<div class="gcell ${pos ? 'pos' : ''} ${star ? 'star ' + star : ''}" data-open="${esc(x.id)}">
       ${star ? `<span class="gstar" title="${star === 'ev' ? '+EV pick' : star === 'lean' ? 'Data lean (matchup vibe), not a price edge' : 'Slight lean: best side on the data, weak'}">${star === 'slight' ? '☆' : '⭐'}</span>` : ''}
-      <b>${esc(label)}</b>
+      <b>${esc(label)}</b>${expertsFor(x).length ? `<span class="gexp" title="${esc('Experts: ' + [...new Set(expertsFor(x).map(p => p.source))].join(', '))}">📣${expertsFor(x).length > 1 ? expertsFor(x).length : ''}</span>` : ''}
       <span class="ghit">${pct(x.fairP, 0)} to hit${vs != null && vs !== 0 ? ` · <span class="${vs >= 2 ? 'good' : vs <= -2 ? 'bad' : ''}">${vs > 0 ? '+' : ''}${vs}</span>` : ''}</span>
       <span class="gp">${x.dec ? toAm(x.dec) : toAm(1 / x.fairP)}</span>
       <small>${B365() ? `<span class="wide">${x.dec ? `fair${x.espnLine ? '*' : ''} ${toAm(1 / x.fairP)} · ` : ''}</span>${esc(SB())} ≥ ${targetAm(x)}` : x.dec ? `fair${x.espnLine ? '*' : ''} ${toAm(1 / x.fairP)}` : 'fair'}</small>
@@ -883,7 +888,7 @@
     return `<div class="sec"><h2>${B365() ? `${esc(MYB())} sheet` : 'Fair odds sheet'}</h2><span>${all.length} lines &amp; props · the sharp no-vig price for everything on the board</span></div>
       <div class="howto">📲 Open ${esc(MYB())} → find the bet → if their odds are <b>at or above the target</b>, it's +EV. Type their price in to see your exact edge and add it to the slip.</div>
       <div class="tbl"><div class="scroll"><table><thead><tr><th></th><th>Pick</th><th>Game</th><th>Start</th><th>Fair</th><th>Target</th><th>${esc(MYB())} price</th><th>Edge</th><th></th></tr></thead><tbody>
-      ${rows.map(x => `<tr data-open="${esc(x.id)}"><td><span class="tag">${x.emoji} ${esc(x.lg)}</span></td><td><b>${esc(x.pick)}</b></td><td class="muted">${esc(x.game)}</td>
+      ${rows.map(x => `<tr data-open="${esc(x.id)}"><td><span class="tag">${x.emoji} ${esc(x.lg)}</span></td><td><b>${esc(x.pick)}</b> ${srcChip(x)}</td><td class="muted">${esc(x.game)}</td>
         <td class="muted">${esc(fmtTime(x.start))}</td><td>${toAm(1 / x.fairP)}</td><td><b style="color:var(--edge)">${targetAm(x)}</b></td><td>${priceInput(x)}</td>
         <td>${x.mine ? `<span class="edge ${x.ev < 0 ? 'neg' : ''}">${signPct(x.ev)}</span>` : '<span class="muted">—</span>'}</td>
         <td><button class="add ${S.slip.includes(x.id) ? 'in' : ''}" data-add="${esc(x.id)}">${S.slip.includes(x.id) ? '✓' : '+'}</button></td></tr>`).join('')}
