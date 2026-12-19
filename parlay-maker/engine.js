@@ -1396,6 +1396,22 @@
     return out;
   }
 
+  // nba_api game logs (written by scripts/nba_logs.py). If the file is missing, nothing is added and the ESPN numbers stay as they were.
+  let nbaLogs = null;
+  function setNbaLogs(d) { nbaLogs = d?.players || null; }
+  const NBA_STAT = { player_points: 'pts', player_rebounds: 'reb', player_assists: 'ast', player_threes: 'fg3m' };
+  function nbaLogNotes(x) {
+    const stat = NBA_STAT[x.market];
+    if (!nbaLogs || !stat || x.type !== 'prop' || x.point == null) return [];
+    const games = nbaLogs[normName(x.player)];
+    const last = (games || []).filter(g => g.min > 0).slice(0, 10);
+    if (!last.length) return [];
+    const avg = last.reduce((s, g) => s + g[stat], 0) / last.length;
+    const over = x.side === 'Over', hits = last.filter(g => over ? g[stat] > x.point : g[stat] < x.point).length;
+    const rate = hits / last.length;
+    return [{ tone: rate >= 0.6 ? 'g' : rate <= 0.4 ? 'b' : 'n', text: `📊 Last ${last.length} games (nba_api): avg <b>${avg.toFixed(1)}</b>, ${over ? 'over' : 'under'} ${x.point} in <b>${hits}/${last.length}</b>` }];
+  }
+
   function nflverseNotes(rows, x) {
     if (!rows?.length) return [];
     const last = rows.slice(0, 4), avg = (a, f) => a.reduce((s2, r) => s2 + f(r), 0) / a.length;
@@ -1612,6 +1628,7 @@
       out.push(...nflverseNotes((await nflverse(get))[k], x));
       out.push(...nflSnapInjNotes((await nflSnaps(get))[k], (await nflInjuries(get))[k]));
     }
+    if (x.sport === 'basketball_nba') out.push(...nbaLogNotes(x));
     if (x.sport === 'baseball_mlb' && x.type === 'line') out.push(...await mlbProbables(x, getJSON));
     if (ctx.af) out.push(...await apiFootballNotes(x, ctx.af));
     out.push(...kalshiNote(x, ctx.kp));
@@ -1829,7 +1846,7 @@
     legsFromEvents, propsFromEvent, oneSidedFromEvent, altsFromEvent, altPropsFromEvent, ladderModel, applyBooks, makeEspn, statVal, analyzeLine, analyzeProp, projection, isOut,
     parlayStats, buildParlays, parlayPool, buildCard, analyzeCard,
     pickOfDay, parlayOfDay, ladderOfDay, ladderState, LADDER_DAYS, gradeLeg, updateHistory, migrateDay, snap, parlayResult, liveStatus, closingFor, boxRows,
-    extraNotes, weatherFor, marketsFor, nhlGoalies, nflverse, nflSnaps, nflInjuries, nflSnapInjNotes, makeApiFootball, apiFootballNotes, kalshiProps, kalshiNote, topUpProps, newsFor, lineupsFor, INJ_RX, injuryPlays };
+    extraNotes, weatherFor, marketsFor, nhlGoalies, nflverse, nflSnaps, nflInjuries, nflSnapInjNotes, setNbaLogs, nbaLogNotes, makeApiFootball, apiFootballNotes, kalshiProps, kalshiNote, topUpProps, newsFor, lineupsFor, INJ_RX, injuryPlays };
   root.Engine = Engine;
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

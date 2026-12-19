@@ -5,6 +5,9 @@
 const fs = require('fs');
 const path = require('path');
 const Engine = require('../engine.js');
+// optional nba_api game logs (written by scripts/nba_logs.py); absent file = ESPN-only, as before
+const nbaFile = path.join(__dirname, '..', 'data', 'nba_logs.json');
+if (fs.existsSync(nbaFile)) { try { Engine.setNbaLogs(JSON.parse(fs.readFileSync(nbaFile, 'utf8'))); console.log('· nba_api logs loaded'); } catch (e) { console.log('· nba_api logs unreadable, using ESPN only:', e.message); } }
 
 const args = process.argv.slice(2);
 const opt = (name, d) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : d; };

@@ -45,6 +45,16 @@ jobs:
           node-version: 22
 
       # Pushes only redeploy the UI with the last saved card; schedule/manual runs rebuild it.
+      # Optional: NBA player game logs from nba_api (stats.nba.com). Fail-soft: if the site doesn't answer,
+      # no file is written and the build keeps its ESPN numbers. The file is deleted after the build (not published).
+      - name: NBA game logs (nba_api, optional)
+        if: github.event_name != 'push'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          pip install -q nba_api || exit 0
+          python3 parlay-maker/scripts/nba_logs.py || true
+
       - name: Build today's card
         if: github.event_name != 'push'
         env:
@@ -60,6 +70,7 @@ jobs:
             exit 0
           fi
           node parlay-maker/scripts/build.js $FRESH_FLAG
+          rm -f parlay-maker/data/nba_logs.json
 
       - name: Save card to the repo
         if: github.event_name != 'push'
