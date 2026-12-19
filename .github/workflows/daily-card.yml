@@ -3,11 +3,12 @@ name: Daily Edge Card
 on:
   # GitHub sometimes delays or skips scheduled runs, so there are backups. A backup that finds today's card
   # already built only does the free refresh (grading, ESPN lines, vibes) and spends no Odds API credits.
-  # Tries every ~2 hours, 7 AM to 7 PM Eastern. The first run that lands each day builds the card (spends
+  # Tries every ~2 hours, 9 AM to 7 PM Eastern. The first run that lands each day builds the card (spends
   # credits); every later one only does the free refresh (grading, Kalshi, ESPN lines, vibes).
   schedule:
-    - cron: '37 11 * * *'   # 7:37 AM ET
-    - cron: '23 13 * * *'   # 9:23 AM ET
+    # The main morning build is started at 8:56 AM ET by a scheduled Claude helper (after the 8:41 AM expert-picks
+    # run, once most news and NBA props are out); these are backups, all after 9 AM ET.
+    - cron: '23 14 * * *'   # 9:23 AM ET
     - cron: '47 15 * * *'   # 11:47 AM ET
     - cron: '11 17 * * *'   # 1:11 PM ET
     - cron: '29 19 * * *'   # 3:29 PM ET
