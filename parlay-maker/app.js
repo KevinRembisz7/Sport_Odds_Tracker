@@ -174,7 +174,7 @@
   }
 
   // ---------- views ----------
-  const TABS = [['top', '🔥 Top Picks'], ['experts', '📣 Experts say'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['shop', '🔍 Line Shop'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
+  const TABS = [['top', '🔥 Top Picks'], ['experts', '📣 Experts say'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['boostlikely', '🔒 Boost: most likely'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['shop', '🔍 Line Shop'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
   function renderTabs() {
     $('tabs').innerHTML = TABS.map(([k, l]) => [k, k === 'sheet' && B365() ? `📋 ${MYB()} Sheet` : l]).map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
     requestAnimationFrame(() => { $('tabs').querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabArrows(); });
@@ -665,6 +665,30 @@
       ['🔒 Most likely to hit', 'highest chance that still clears your minimum price', pick(ok, (a, b) => b.P - a.P)],
       ['🔥 Bigger payout', 'more juice, still positive after the boost', pick(ok.filter(c => c.ev > 0 && c.D >= Math.max(4, minDec * 1.6)), (a, b) => b.D * b.P - a.D * a.P)],
     ].filter(r => r[2]);
+  }
+  // ---------- 🔒 Boost: most likely — the highest-hit boosted slip across EVERY game today (same rules as Boost Builder) ----------
+  function viewBoostLikely() {
+    const am = d => toAm(d);
+    const head = `<div class="sec"><h2>🔒 Boost: most likely</h2><span>best overall · ${S.bb.legs}+ legs · ${S.bb.boost}% boost · all games today</span></div>
+      <div class="howto">🔒 <b>What this is:</b> the Boost Builder's "most likely to hit" slip from <b>each game</b>, ranked against every other game. It's the boosted slip with the best chance to land, still priced above your minimum. Higher hit chance means smaller payout. Your Boost %, legs, minimum price and shortest leg settings apply.</div>`;
+    const picks = [];
+    for (const g of bbGames()) {
+      const row = bbCombos(g.items).find(r => r[0] === '🔒 Most likely to hit');
+      if (row) picks.push({ g, c: row[2] });
+    }
+    if (!picks.length) return head + empty('No game has a slip that clears your minimum price with these rules right now. Try 4 legs, a lower minimum, or switch off the filters.');
+    picks.sort((a, b) => b.c.P - a.c.P);
+    const card = ({ g, c }, feat) => {
+      const B = 1 + (c.D - 1) * (1 + S.bb.boost / 100), ev = c.P * B - 1;
+      return `<div class="parlay ${feat ? 'feat' : ''}"><h3>${esc(g.emoji || '')} ${esc(g.game)} <span class="odds">${am(c.D)}</span></h3>
+        <div class="blurb">${fmtTime(g.start)} · <b style="color:var(--edge)">${am(B)} with the ${S.bb.boost}% boost</b></div>
+        ${c.legs.map(l => { const inj = injuryOf(l); return `<div class="pleg" data-open="${esc(l.id)}" style="cursor:pointer">${avatar(l)}<div class="t"><b>${esc(titleOf(l).n)}</b><span class="muted">${esc(titleOf(l).p)} · ${pct(l.fairP, 0)} true ${srcChip(l)}${inj ? ` <span class="muted">${esc(inj.status)}</span>` : ''}</span></div></div>`; }).join('')}
+        <div class="pstats"><div><small>Hit chance</small><b>${pct(c.P, 0)}</b></div><div><small>Boosted EV</small><b style="color:${ev >= 0 ? 'var(--edge)' : 'var(--bad)'}">${signPct(ev)}</b></div><div><small>Sources</small><b>${c.agree}✅ ${c.against ? c.against + '❌' : ''}</b></div></div>
+      </div>`;
+    };
+    const [best, ...rest] = picks;
+    return head + `<div class="ribbon alt">🏆 BEST OVERALL</div><div class="pgrid">${card(best, true)}</div>`
+      + (rest.length ? `<div class="sec"><h2>Next most likely</h2><span>${rest.length} more game${rest.length > 1 ? 's' : ''}</span></div><div class="pgrid">${rest.slice(0, 5).map(x => card(x, false)).join('')}</div>` : '');
   }
   function viewBoost() {
     const games = bbGames();
@@ -1374,7 +1398,7 @@
         <p>The daily GitHub Action writes <code>data/latest.js</code>. Or open ⚙️ Settings, paste your Odds API key and hit ↻ Live refresh.</p>`);
       return;
     }
-    const v = { top: viewTop, experts: viewExperts, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, shop: viewShop, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
+    const v = { top: viewTop, experts: viewExperts, boostlikely: viewBoostLikely, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, shop: viewShop, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
     renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'boost' || S.tab === 'shop' ? (card.board || []).filter(x => S.tab === 'boost' || x.type === 'line') : S.tab === 'how' || S.tab === 'climb' || S.tab === 'mybets' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
     $('view').innerHTML = v();
   }
