@@ -1167,13 +1167,14 @@
       ${body}`;
   }
   // ---------- 🟢 bet365 lines: only the prop lines bet365 actually posts ----------
-  // receiving yards: 20+, 30+, 40+, 50+ (point 19.5, 29.5, 39.5, 49.5) · rushing yards: 20+, 30+, 40+ · receptions: 1+, 2+, 3+ (0.5, 1.5, 2.5)
+  // receiving + rushing yards: 20+, 30+, 40+ … every 10, no upper stop (point 19.5, 29.5, 39.5 …) · receptions: 1+, 2+, 3+ (0.5, 1.5, 2.5)
   // only these two markets are shown here; points / rebounds stay on Player Props
-  const B365_STEPS = { player_reception_yds: p => p >= 19.5 && p <= 49.5 && (p - 19.5) % 10 === 0, player_rush_yds: p => [19.5, 29.5, 39.5].includes(p), player_receptions: p => [0.5, 1.5, 2.5].includes(p) };
+  const yardsSteps = p => p >= 19.5 && (p - 19.5) % 10 === 0; // 20+, 30+, 40+ … every 10 yards, no upper stop
+  const B365_STEPS = { player_reception_yds: yardsSteps, player_rush_yds: yardsSteps, player_receptions: p => [0.5, 1.5, 2.5].includes(p) };
   function viewB365Lines() {
     const keep = x => B365_STEPS[x.market] && B365_STEPS[x.market](+x.point);
     const items = sortItems(filtered(allPlayerProps()).filter(keep));
-    const head = `<div class="sec"><h2>🟢 bet365 lines</h2><span>${items.length} lines bet365 posts · receiving yards 20+ / 30+ / 40+ / 50+ · rushing yards 20+ / 30+ / 40+ · receptions 1+ / 2+ / 3+</span></div>
+    const head = `<div class="sec"><h2>🟢 bet365 lines</h2><span>${items.length} lines bet365 posts · receiving & rushing yards 20+ / 30+ / 40+ … (every 10) · receptions 1+ / 2+ / 3+</span></div>
       <div class="howto">🟢 <b>Why this tab:</b> bet365 doesn't post every 5-yard step, so this tab only shows the lines it actually uses. Points and rebounds stay on the Player Props tab.</div>`;
     return head + (items.length ? `<div class="grid">${items.map(x => pickCard_(x)).join('')}</div>` : empty('No bet365-style lines on today\'s card with these filters.'));
   }
