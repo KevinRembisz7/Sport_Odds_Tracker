@@ -174,7 +174,7 @@
   }
 
   // ---------- views ----------
-  const TABS = [['top', '🔥 Top Picks'], ['experts', '📣 Experts say'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['boostlikely', '🔒 Boost: most likely'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['shop', '🔍 Line Shop'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
+  const TABS = [['top', '🔥 Top Picks'], ['experts', '📣 Experts say'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['boostlikely', '🔒 Boost: most likely'], ['b365lines', '🟢 bet365 lines'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['shop', '🔍 Line Shop'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
   function renderTabs() {
     $('tabs').innerHTML = TABS.map(([k, l]) => [k, k === 'sheet' && B365() ? `📋 ${MYB()} Sheet` : l]).map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
     requestAnimationFrame(() => { $('tabs').querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabArrows(); });
@@ -1166,6 +1166,17 @@
       <div class="seg">${SECTIONS.map(([k, l]) => `<button class="${k === key ? 'on' : ''}" data-section="${k}">${l} <span>${counts[k]}</span></button>`).join('')}</div>
       ${body}`;
   }
+  // ---------- 🟢 bet365 lines: only the prop lines bet365 actually posts ----------
+  // receiving yards: 20+, 30+, 40+, 50+ (point 19.5, 29.5, 39.5, 49.5) · receptions: 1+, 2+, 3+ (0.5, 1.5, 2.5)
+  // only these two markets are shown here; points / rebounds stay on Player Props
+  const B365_STEPS = { player_reception_yds: p => p >= 19.5 && p <= 49.5 && (p - 19.5) % 10 === 0, player_receptions: p => [0.5, 1.5, 2.5].includes(p) };
+  function viewB365Lines() {
+    const keep = x => B365_STEPS[x.market] && B365_STEPS[x.market](+x.point);
+    const items = sortItems(filtered(allPlayerProps()).filter(keep));
+    const head = `<div class="sec"><h2>🟢 bet365 lines</h2><span>${items.length} lines bet365 posts · receiving yards 20+ / 30+ / 40+ / 50+ · receptions 1+ / 2+ / 3+</span></div>
+      <div class="howto">🟢 <b>Why this tab:</b> bet365 doesn't post every 5-yard step, so this tab only shows the lines it actually uses. Points and rebounds stay on the Player Props tab.</div>`;
+    return head + (items.length ? `<div class="grid">${items.map(x => pickCard_(x)).join('')}</div>` : empty('No bet365-style lines on today\'s card with these filters.'));
+  }
   function viewProps() {
     if (S.allPlayers) return `<div class="sec"><h2>Player props</h2><span>every priced prop, every sport · fair odds${B365() ? ` + ${esc(MYB())} targets` : ''}</span></div>${playerToggle()}${playersGrid(filtered(allPlayerProps()))}`;
     const items = sortItems(filtered(card.props));
@@ -1399,7 +1410,7 @@
         <p>The daily GitHub Action writes <code>data/latest.js</code>. Or open ⚙️ Settings, paste your Odds API key and hit ↻ Live refresh.</p>`);
       return;
     }
-    const v = { top: viewTop, experts: viewExperts, boostlikely: viewBoostLikely, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, shop: viewShop, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
+    const v = { top: viewTop, experts: viewExperts, boostlikely: viewBoostLikely, b365lines: viewB365Lines, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, shop: viewShop, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
     renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'boost' || S.tab === 'shop' ? (card.board || []).filter(x => S.tab === 'boost' || x.type === 'line') : S.tab === 'how' || S.tab === 'climb' || S.tab === 'mybets' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
     $('view').innerHTML = v();
   }
