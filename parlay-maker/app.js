@@ -671,7 +671,7 @@
     const am = d => toAm(d);
     const head = `<div class="sec"><h2>🔒 Boost: most likely</h2><span>best overall · ${S.bb.legs}+ legs · ${S.bb.boost}% boost · all games today</span></div>
       <div class="howto">🔒 <b>What this is:</b> the Boost Builder's "most likely to hit" slip from <b>each game</b>, ranked against every other game. It's the boosted slip with the best chance to land, still priced above your minimum. Higher hit chance means smaller payout. Your Boost %, legs, minimum price and shortest leg settings apply.</div>
-      <div class="seg small">${[['🎯 +100', 100, 3], ['🎯 +450', 450, 3], ['🎲 +700', 700, 4], ['🎰 Lotto +1000', 1000, 4]].map(([l, m, n]) => `<button class="${+S.bb.minAm === m && +S.bb.legs === n ? 'on' : ''}" data-bbpreset="${m}|${n}">${l} · ${n} legs</button>`).join('')}</div>`;
+      <div class="seg small">${[['🎯 +100', 100, 3], ['🎯 +450', 450, 3], ['🎲 +700', 700, 4], ['🎰 Lotto +1000', 1000, 4], ['💀 Moonshot +2500', 2500, 5]].map(([l, m, n]) => `<button class="${+S.bb.minAm === m && +S.bb.legs === n ? 'on' : ''}" data-bbpreset="${m}|${n}">${l} · ${n} legs</button>`).join('')}</div>`;
     const picks = [];
     for (const g of bbGames()) {
       const row = bbCombos(g.items).find(r => r[0] === '🔒 Most likely to hit');
