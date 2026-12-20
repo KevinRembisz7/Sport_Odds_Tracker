@@ -174,7 +174,7 @@
   }
 
   // ---------- views ----------
-  const TABS = [['top', '🔥 Top Picks'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['shop', '🔍 Line Shop'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
+  const TABS = [['top', '🔥 Top Picks'], ['experts', '📣 Experts say'], ['live', '🔴 Live'], ['boost', '🚀 Boost Builder'], ['money', '💰 Money Builder'], ['climb', '🧗 12-Day Ladder'], ['board', '🗂️ Bet Board'], ['sheet', '📋 Fair Odds'], ['props', '🎯 Player Props'], ['alts', '🪜 Alt Lines'], ['lines', '📊 Game Lines'], ['shop', '🔍 Line Shop'], ['parlays', '🧮 Parlays'], ['news', '📰 News'], ['mybets', '📒 My Bets'], ['record', '📈 Record'], ['how', '📘 How it works']];
   function renderTabs() {
     $('tabs').innerHTML = TABS.map(([k, l]) => [k, k === 'sheet' && B365() ? `📋 ${MYB()} Sheet` : l]).map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
     requestAnimationFrame(() => { $('tabs').querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabArrows(); });
@@ -1277,6 +1277,28 @@
     return head + seg + `<div class="howto">🚑 <b>How it works:</b> for every starter who's out, the app splits each teammate's game log into games <b>with</b> and <b>without</b> him. ✅ Good bet = the backup cleared this line in most games without him. ❌ Bad bet = his numbers didn't go up, so take the Under. ⚠️ Risky = small sample or the starter is only questionable. ${good ? `<b>${good} good bets</b> right now.` : ''}</div>`
       + (items.length ? `<div class="ngrid">${items.map(injuryCard).join('')}</div>` : empty('No starters out with props on their teammates for this filter. These show up when a starter is on the report and books have posted props for that game.'));
   }
+  // ---------- 📣 Experts say: every expert pick today, grouped by bet, with how many experts agree ----------
+  function viewExperts() {
+    const ex = EXP();
+    const head = `<div class="sec"><h2>📣 Experts say</h2><span>${ex.length} picks today · ${esc(window.EDGE_EXPERTS?.date || '')}${window.EDGE_EXPERTS?.generatedAt ? ' · updated ' + ago(window.EDGE_EXPERTS.generatedAt) : ''}</span></div>`;
+    if (!ex.length) return head + empty('No expert picks posted yet. They come out each morning (8:41 AM ET) with a sweep at 12:47 PM ET.');
+    const groups = new Map();
+    for (const p of ex) {
+      const k = `${p.game}|${p.pick}`;
+      if (!groups.has(k)) groups.set(k, { game: p.game, sport: p.sport, pick: p.pick, sources: new Set(), links: [] });
+      const g = groups.get(k);
+      g.sources.add(p.source);
+      if (p.url && !g.links.some(l => l.url === p.url)) g.links.push({ url: p.url, source: p.source });
+    }
+    const rows = [...groups.values()].sort((a, b) => b.sources.size - a.sources.size || a.game.localeCompare(b.game));
+    const cards = rows.map(g => `<div class="card" style="margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${esc(g.pick)}</b><span class="muted">${esc(g.sport || '')}</span></div>
+        <div class="muted" style="margin:4px 0">${esc(g.game)}</div>
+        <div>📣 <b>${g.sources.size > 1 ? g.sources.size + ' experts agree' : '1 expert backs it'}:</b> ${[...g.sources].map(esc).join(', ')}</div>
+        <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${g.links.map(l => `<a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">Read ${esc(l.source)} →</a>`).join('')}</div>
+      </div>`).join('');
+    return head + `<div class="howto">💡 Expert picks are other people's opinions, not ours. Bets with more experts agreeing are listed first. Check each one against the price before you bet.</div>` + cards;
+  }
   function viewNews() {
     const sec = S.newsSec;
     const seg = `<div class="seg"><button class="${sec === 'plays' ? 'on' : ''}" data-newssec="plays">🚑 Injury plays <span>${IPLAYS().filter(x => new Date(x.start) > Date.now()).flatMap(x => x.plays).filter(p => p.verdict === 'good').length}</span></button><button class="${sec === 'lineups' ? 'on' : ''}" data-newssec="lineups">📋 Lineups & injuries</button><button class="${sec === 'headlines' ? 'on' : ''}" data-newssec="headlines">📰 Headlines</button></div>`;
@@ -1352,7 +1374,7 @@
         <p>The daily GitHub Action writes <code>data/latest.js</code>. Or open ⚙️ Settings, paste your Odds API key and hit ↻ Live refresh.</p>`);
       return;
     }
-    const v = { top: viewTop, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, shop: viewShop, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
+    const v = { top: viewTop, experts: viewExperts, alts: viewAlts, board: viewBoard, live: viewLive, money: viewMoney, climb: viewClimb, boost: viewBoost, shop: viewShop, mybets: viewMyBets, record: viewRecord, news: viewNews, sheet: viewSheet, props: viewProps, lines: viewLines, parlays: viewParlays, how: viewHow }[S.tab] || viewTop;
     renderFilters(S.tab === 'board' ? [...card.lines, ...card.props] : S.tab === 'news' ? newsItems() : S.tab === 'boost' || S.tab === 'shop' ? (card.board || []).filter(x => S.tab === 'boost' || x.type === 'line') : S.tab === 'how' || S.tab === 'climb' || S.tab === 'mybets' || S.tab === 'parlays' || S.tab === 'record' || S.tab === 'money' || S.tab === 'live' ? null : S.tab === 'sheet' ? (card.board || []) : S.tab === 'props' ? (S.allPlayers ? allPlayerProps() : card.props) : S.tab === 'alts' ? altProps() : S.tab === 'lines' ? (card.board || []).filter(x => x.type === 'line' && !x.alt) : [...card.lines, ...card.props], { markets: S.tab === 'props' || S.tab === 'alts', sheet: S.tab === 'sheet' });
     $('view').innerHTML = v();
   }
