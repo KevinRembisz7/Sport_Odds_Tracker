@@ -16,7 +16,7 @@
     key: store.get('key', ''), budget: store.get('budget2', 8), allBooks: store.get('allBooks', false), region: store.get('region', store.get('allBooks', false) ? 'all' : 'ca'),
     unit: store.get('unit', 0), day: 'ALL', time: 'ALL', team: 'ALL', glType: store.get('glType', 'ALL'),
     myBook: store.get('myBook', 'bet365'), section: store.get('section', 'props'), allPlayers: store.get('allPlayers', false), ladStart: store.get('ladStart', 10), noUnders: store.get('noUnders', false), propsOnly: store.get('propsOnly', false),
-    bb: store.get('bb', { game: '', boost: 50, minAm: 100, legs: 3, maxLeg: -500 }), bbPrice: {}, bets: store.get('bets', []), bbBan: [], injLive: {}, newsSec: store.get('newsSec', 'plays'), injOnly: false, bestOnly: store.get('bestOnly', false), prices: store.get('prices', {}), type: 'ALL', shown: 120,
+    bb: store.get('bb', { game: '', boost: 50, minAm: 100, legs: 3, maxLeg: -500 }), bb365: store.get('bb365', false), bbPrice: {}, bets: store.get('bets', []), bbBan: [], injLive: {}, newsSec: store.get('newsSec', 'plays'), injOnly: false, bestOnly: store.get('bestOnly', false), prices: store.get('prices', {}), type: 'ALL', shown: 120,
   };
   // "My sportsbook": any book you type prices in from (bet365 and the Canadian books The Odds API doesn't carry),
   // or 'best' = the best pulled price in your region (US / Canada / all)
@@ -629,6 +629,7 @@
     const maxP = 1 / (1 + 100 / Math.abs(S.bb.maxLeg || 500)); // a -500 leg = 83%
     return items.filter(x => x.fairP >= 0.2 && x.fairP <= maxP && !isSus(x) && (!S.noUnders || !isUnder(x)) && (!S.propsOnly || x.type === 'prop')
       && !S.bbBan.includes(x.id) && !(x.player && injuryOf(x)?.out)
+      && (!S.bb365 || (B365_STEPS[x.market] && B365_STEPS[x.market](+x.point) && x.side === 'Over'))
       && !(x.type === 'line' && x.alt && x.market !== 'team_totals'));
   }
   const legDec = x => x.dec || 0.95 / x.fairP;
@@ -671,6 +672,7 @@
     const am = d => toAm(d);
     const head = `<div class="sec"><h2>🔒 Boost: most likely</h2><span>best overall · ${S.bb.legs}+ legs · ${S.bb.boost}% boost · all games today</span></div>
       <div class="howto">🔒 <b>What this is:</b> the Boost Builder's "most likely to hit" slip from <b>each game</b>, ranked against every other game. It's the boosted slip with the best chance to land, still priced above your minimum. Higher hit chance means smaller payout. Your Boost %, legs, minimum price and shortest leg settings apply.</div>
+      <div class="seg small"><button class="${S.bb365 ? 'on' : ''}" data-b365t="1">🟢 bet365 lines: ${S.bb365 ? 'ON' : 'OFF'}</button></div>
       <div class="seg small">${[['🎯 +100', 100, 3], ['🎯 +450', 450, 3], ['🎲 +700', 700, 4], ['🎰 Lotto +1000', 1000, 4], ['💀 Moonshot +2500', 2500, 5]].map(([l, m, n]) => `<button class="${+S.bb.minAm === m && +S.bb.legs === n ? 'on' : ''}" data-bbpreset="${m}|${n}">${l} · ${n} legs</button>`).join('')}</div>`;
     const picks = [];
     for (const g of bbGames()) {
@@ -698,6 +700,7 @@
     const am = d => toAm(d), boostTxt = `${S.bb.boost}%`;
     const head = `<div class="sec"><h2>🚀 Boost Builder</h2><span>one game · ${S.bb.legs}+ legs · total ${S.bb.minAm >= 0 ? '+' : ''}${S.bb.minAm} or longer · every leg ${S.bb.maxLeg} or longer · never spread + ML together</span></div>
       <div class="howto">🚀 <b>Why boosts matter:</b> a same-game parlay usually has a big house cut, but a <b>${boostTxt} profit boost</b> can flip it into a +EV bet. Pick the game, set your boost, and it builds the strongest slip by <b>true chance × boosted payout</b>, using legs that the most sources back. Prices are estimates until you type your book's real SGP price.</div>
+      <div class="seg small"><button class="${S.bb365 ? 'on' : ''}" data-b365t="1">🟢 bet365 lines: ${S.bb365 ? 'ON' : 'OFF'}</button></div>
       <div class="seg small">${[['normal', '🎯 Normal', 100, 3], ['lotto', '🎰 Lotto', 1000, 4], ['moon', '💀 Moonshot', 2500, 5]].map(([k, l, m, n]) => `<button class="${+S.bb.minAm === m && +S.bb.legs === n ? 'on' : ''}" data-bbpreset="${m}|${n}">${l} · +${m} · ${n} legs</button>`).join('')}</div>
       ${S.bbBan.length ? `<div class="howto" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">🔁 Swapped out: ${S.bbBan.map(id => esc((byId[id] && titleOf(byId[id]).n + ' ' + titleOf(byId[id]).p) || 'a leg')).join(', ')} <button class="btn small" data-bbban="__reset">Reset</button></div>` : ''}
       <div class="bbctl">
@@ -1543,7 +1546,7 @@
     if (e.target.closest('input.pin')) return;
     if (e.target.id === 'moreBtn') { S.shown += 150; render(); return; }
     if (e.target.id === 'liveNow') { refreshLive(true); return; }
-    const el = e.target.closest('[data-add],[data-open],[data-tab],[data-section],[data-allp],[data-best],[data-gltype],[data-flt],[data-bbban],[data-bbpreset],[data-logbb],[data-betres],[data-betdel],[data-newssec],[data-injonly],[data-newsteam],[data-lg],[data-mk],[data-close],[data-loadparlay],#overlay,#slipbar,#liveBtn,#setBtn,#saveSet,#dropLive,#clearSlip,#buildBtn,#logSlip,#addBet,#saveBet,#betExport');
+    const el = e.target.closest('[data-add],[data-open],[data-tab],[data-section],[data-allp],[data-best],[data-gltype],[data-flt],[data-bbban],[data-bbpreset],[data-b365t],[data-logbb],[data-betres],[data-betdel],[data-newssec],[data-injonly],[data-newsteam],[data-lg],[data-mk],[data-close],[data-loadparlay],#overlay,#slipbar,#liveBtn,#setBtn,#saveSet,#dropLive,#clearSlip,#buildBtn,#logSlip,#addBet,#saveBet,#betExport');
     if (!el) return;
     if (el.dataset.add) { e.stopPropagation(); toggleSlip(el.dataset.add); return; }
     if (el.dataset.open) { openDetail(el.dataset.open); return; }
@@ -1555,6 +1558,7 @@
     if (el.dataset.betres) { const [id, r] = el.dataset.betres.split('|'), b = S.bets.find(x => x.id === id); if (b) { if (r === 'auto') { b.manual = b.legs.some(l => l.custom); b.result = 'pending'; } else { b.result = r; b.manual = true; } saveBets(); render(); if (r === 'auto') gradeMyBets(); } return; }
     if (el.dataset.betdel) { if (confirm('Delete this bet from My Bets?')) { S.bets = S.bets.filter(x => x.id !== el.dataset.betdel); saveBets(); render(); } return; }
     if (el.dataset.bbban) { if (el.dataset.bbban === '__reset') S.bbBan = []; else S.bbBan.push(el.dataset.bbban); render(); return; }
+    if (el.dataset.b365t !== undefined) { S.bb365 = !S.bb365; store.set('bb365', S.bb365); S.bbBan = []; render(); return; }
     if (el.dataset.bbpreset) { const [m, n] = el.dataset.bbpreset.split('|'); S.bb.minAm = +m; S.bb.legs = +n; store.set('bb', S.bb); render(); return; }
     if (el.dataset.flt) { const k = el.dataset.flt; S[k] = !S[k]; store.set(k, S[k]); S.shown = 120; render(); return; }
     if (el.dataset.newssec) { S.newsSec = el.dataset.newssec; store.set('newsSec', S.newsSec); render(); return; }
